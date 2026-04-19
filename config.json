@@ -1,0 +1,59 @@
+{
+  "_comment": "BINANCE FUTURES TRADING BOT CONFIG — START WITH TESTNET = true!",
+
+  "testnet": true,
+  "api_key": "YOUR_TESTNET_API_KEY",
+  "api_secret": "YOUR_TESTNET_API_SECRET",
+
+  "symbols": [
+    "BTC/USDT:USDT"
+  ],
+
+  "leverage": {
+    "BTC/USDT:USDT": 10,
+    "ETH/USDT:USDT": 10,
+    "SOL/USDT:USDT": 8
+  },
+  "default_leverage": 10,
+
+  "position_mode": "isolated",
+
+  "risk_per_trade_pct": 1.5,
+
+  "max_open_positions": 3,
+
+  "timeframe": "5m",
+
+  "strategy": {
+    "supertrend_period": 10,
+    "supertrend_multiplier": 3.0,
+    "ema_fast": 50,
+    "ema_slow": 200,
+    "rsi_period": 14,
+    "rsi_long_threshold": 50,
+    "rsi_short_threshold": 50,
+    "atr_period": 14,
+    "atr_trailing_multiplier": 2.0,
+    "take_profit_rr1": 3.0,
+    "take_profit_rr2": 5.0,
+    "hard_stop_loss_pct": 1.5,
+    "aggressive_mode": false,
+    "volume_surge_multiplier": 1.5,
+    "breakout_lookback": 20
+  },
+
+  "safety": {
+    "max_daily_loss_pct": 5.0,
+    "drawdown_reduce_leverage_threshold": 10.0,
+    "min_leverage": 3,
+    "max_leverage": 20
+  },
+
+  "telegram": {
+    "enabled": false,
+    "bot_token": "YOUR_BOT_TOKEN_FROM_BOTFATHER",
+    "chat_id": "YOUR_TELEGRAM_CHAT_ID"
+  },
+
+  "dashboard_interval_seconds": 60
+}
