@@ -1,129 +1,169 @@
-# 🤖 Binance USDT-M Perpetual Futures Trading Bot
+# 📈 BTC/USDT Multi-Timeframe Trading Bot
 
-> **Strategy:** Supertrend (10,3) + EMA 50/200 Crossover + RSI(14) Filter  
-> **Risk Management:** ATR Trailing Stop + 1:3 / 1:5 Take-Profits + Isolated Margin  
-> **Safety:** Testnet by default, daily loss limit, drawdown leverage reducer  
+A Python-based algorithmic trading bot for BTC/USDT that analyzes multiple timeframes and generates buy/sell signals using technical indicators. Runs in **paper mode** by default — no real orders are placed.
 
 ---
 
-## ⚡ Quick Start
+## Features
 
-### 1. Install dependencies
+- Multi-timeframe analysis (5m, 15m, 1h, 4h)
+- Technical indicators: EMA crossover, RSI, ATR, breakout detection
+- Bullish/bearish engulfing candle confirmation
+- Confidence-scored signals (High / Medium / Low)
+- ATR-based stop loss and dual take-profit levels
+- Paper mode (safe by default — no live trades)
+- Works without any API key using Binance public REST
+- Optional `ccxt` support for broader exchange compatibility
+- Built-in test suite
+
+---
+
+## Requirements
+
+- Python 3.8+
+- `pandas`
+- `ccxt` *(optional — falls back to Binance public REST if not installed)*
+
+Install dependencies:
+
 ```bash
-pip install ccxt pandas pandas-ta aiohttp colorama python-telegram-bot
+pip install pandas
+# Optional:
+pip install ccxt
 ```
 
-### 2. Get Testnet API Keys
-- Go to: https://testnet.binancefuture.com/
-- Register and generate API Key + Secret
-- Paste into `config.json`
+---
 
-### 3. Run in testnet (safe mode)
+## Quick Start
+
 ```bash
 python main.py
 ```
 
-### 4. Run backtest
-```bash
-python main.py --backtest
-python main.py --backtest --symbol=ETH/USDT:USDT --days=180
-```
-
-### 5. Dashboard only
-```bash
-python main.py --dashboard
-```
-
-### 6. Go LIVE (⚠️ REAL MONEY)
-Set `"testnet": false` and add your live API keys to `config.json`.
+The bot will:
+1. Run the built-in test suite
+2. Connect to Binance public API
+3. Fetch OHLCV data across 4 timeframes
+4. Print a trading signal every 60 seconds
 
 ---
 
-## 📐 Strategy Logic
+## Configuration
 
-```
-LONG Entry (all must be true on last complete candle):
-  ✅ Supertrend direction = bullish (price above supertrend line)
-  ✅ EMA 50 > EMA 200 (uptrend)
-  ✅ RSI(14) > 50
-  ✅ [Aggressive mode] Volume surge + Breakout above 20-bar high
+All settings are at the top of `main.py`:
 
-SHORT Entry (all must be true):
-  ✅ Supertrend direction = bearish
-  ✅ EMA 50 < EMA 200 (downtrend)
-  ✅ RSI(14) < 50
-
-Exit:
-  🛑 ATR trailing stop (updated every candle)
-  🎯 TP1 at 1:3 RR — closes 60% of position
-  🎯 TP2 at 1:5 RR — closes remaining 40%
-  🔄 Supertrend reversal — full market close
-```
-
----
-
-## ⚙️ Config Reference
-
-| Key | Default | Description |
+| Variable | Default | Description |
 |---|---|---|
-| `testnet` | `true` | Use Binance testnet |
-| `symbols` | `["BTC/USDT:USDT"]` | Trading pairs (CCXT perp format) |
-| `leverage` | `10` | Per-symbol leverage |
-| `risk_per_trade_pct` | `1.5` | % of balance risked per trade |
-| `max_open_positions` | `3` | Max concurrent positions |
-| `timeframe` | `"5m"` | Candle timeframe |
-| `strategy.aggressive_mode` | `false` | Add volume/breakout filters |
-| `safety.max_daily_loss_pct` | `5.0` | Auto-shutdown daily loss limit |
-| `safety.drawdown_reduce_leverage_threshold` | `10.0` | Auto-reduce leverage on drawdown |
+| `SYMBOL` | `BTC/USDT` | Trading pair |
+| `EXCHANGE_NAME` | `binance` | Exchange (only Binance supported) |
+| `POLL_SECONDS` | `60` | How often to re-analyze (seconds) |
+| `RISK_REWARD_1` | `1.5` | Risk/reward ratio for TP1 |
+| `RISK_REWARD_2` | `2.5` | Risk/reward ratio for TP2 |
+| `ATR_MULTIPLIER` | `1.2` | ATR multiplier for stop loss distance |
+| `TREND_EMA_FAST` | `20` | Fast EMA period |
+| `TREND_EMA_SLOW` | `50` | Slow EMA period |
+| `RSI_PERIOD` | `14` | RSI period |
+| `PAPER_MODE` | `True` | If `True`, no live orders are placed |
+| `DEFAULT_LIMIT` | `300` | Number of candles to fetch per timeframe |
 
 ---
 
-## 🔒 Safety Features
+## Signal Output
 
-- **TESTNET by default** — no real money until you change config
-- **Isolated margin** — max loss is margin on that position only
-- **Daily loss limit** — auto-shutdown at configured % drawdown
-- **Drawdown leverage reduction** — auto-lowers leverage during losing streaks
-- **ATR-based stops** — stops adapt to volatility, not fixed %
-- **No martingale** — fixed risk % per trade, no doubling down
-- **Ctrl+C** — clean emergency stop, no hanging orders
+Each cycle prints a signal like this:
+
+```
+======================================================================
+ACTION      : BUY
+CONFIDENCE  : High
+ENTRY       : 67432.15
+STOP LOSS   : 66891.30
+TP1         : 68243.50
+TP2         : 68981.20
+REASON      : 4H bullish trend | 1H bullish structure | 15M bullish breakout | 5M bullish confirmation candle | 15M RSI supports upside
+======================================================================
+```
+
+**Actions:** `BUY` | `SELL` | `WAIT`  
+**Confidence levels:** `High` (score ≥ 5) | `Medium` (score ≥ 3) | `Low` (score < 3)
 
 ---
 
-## 📊 Backtest Output Example
+## Strategy Logic
 
-```
-=======================================================
-  BACKTEST RESULTS: BTC/USDT:USDT | 90 days | 5m
-=======================================================
-  Initial Balance:  10000.00 USDT
-  Final Balance:    18420.50 USDT
-  Total Return:     +84.21%
-  Total Trades:     47
-  Win Rate:         61.7%
-  Avg Win:          312.40 USDT
-  Avg Loss:         -148.20 USDT
-  Profit Factor:    2.14
-=======================================================
-```
-*(Hypothetical example — results will vary)*
+Signals are generated using a scoring system across four timeframes:
 
----
+| Condition | Points |
+|---|---|
+| 4H EMA bullish/bearish trend | ±2 |
+| 1H EMA bullish/bearish structure | ±2 |
+| 15M breakout above/below 10-period high/low | ±1 |
+| 5M engulfing candle confirmation | ±1 |
+| 15M RSI > 55 (bullish) or < 45 (bearish) | ±1 |
 
-## 📁 File Structure
+A **BUY** or **SELL** signal is only issued when the score reaches **5 or above** with no conflicting bias.
 
-```
-├── main.py              # Main bot + strategy + backtester
-├── config.json          # Your config (API keys, settings)
-├── requirements.txt     # Python dependencies
-├── README.md            # This file
-└── logs/
-    ├── trading_bot.log  # Full log file
-    └── backtest_trades.csv  # Backtest trade-by-trade log
-```
+### Trade Levels
+
+- **Stop Loss:** `entry ± (ATR × ATR_MULTIPLIER)`, minimum 0.2% of entry
+- **TP1:** `entry ± (risk × RISK_REWARD_1)`
+- **TP2:** `entry ± (risk × RISK_REWARD_2)`
 
 ---
 
-## ⚠️ Disclaimer
+## Data Source
 
-This bot is for **educational purposes**. Futures trading involves substantial risk of loss. Never trade with money you can't afford to lose. Past backtest performance does not guarantee future results. Always start on testnet.
+By default, the bot uses the **Binance public REST API** — no API key needed:
+
+```
+GET https://api.binance.com/api/v3/klines
+```
+
+If `ccxt` is installed, it is used automatically instead.
+
+> **Note for users in Nepal / restricted regions:** Binance may be geo-blocked. Use a VPN or switch `BINANCE_PUBLIC_API` to a mirror endpoint like `https://api1.binance.com/api/v3/klines`.
+
+---
+
+## Running Tests
+
+Tests run automatically before the main loop. To run them standalone:
+
+```python
+# At the bottom of main.py, comment out main() and run:
+run_tests()
+```
+
+The test suite covers:
+- Trend bias detection (bullish / bearish / range)
+- Confidence label thresholds
+- Trade level calculations (BUY and SELL)
+- Candle confirmation patterns
+- Full signal generation with mock data
+
+---
+
+## Live Trading
+
+Live order execution is **intentionally disabled**. To enable it:
+
+1. Set `PAPER_MODE = False`
+2. Implement the `execute_trade()` function with your broker/exchange API
+3. Handle authentication, position sizing, and risk management
+
+> ⚠️ **Warning:** Algorithmic trading carries significant financial risk. Always backtest thoroughly and never risk capital you cannot afford to lose.
+
+---
+
+## Project Structure
+
+```
+main.py          # All bot logic in a single file
+README.md        # This file
+```
+
+---
+
+## License
+
+MIT — use freely, at your own risk.
