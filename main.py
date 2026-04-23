@@ -1,5 +1,7 @@
 import json
 import math
+import os
+import socket
 import time
 import urllib.error
 import urllib.parse
@@ -42,7 +44,7 @@ BINANCE_PUBLIC_API = "https://api.binance.com/api/v3/klines"
 # HTTP  proxy: "http://user:pass@host:port"
 # SOCKS5 proxy: "socks5://user:pass@host:port"
 # ============================================================
-PROXY = None  # e.g. "http://host:port"
+PROXY = os.getenv("PROXY") or None  # e.g. "http://host:port"
 
 # ============================================================
 # TELEGRAM CONFIG
@@ -51,9 +53,9 @@ PROXY = None  # e.g. "http://host:port"
 #   2. Message @userinfobot on Telegram → copy your numeric chat ID
 #   3. Paste both below and set TELEGRAM_ENABLED = True
 # ============================================================
-TELEGRAM_TOKEN = "your-bot-token-here"     # <-- EDIT THIS
-TELEGRAM_CHAT_ID = "your-chat-id-here"    # <-- EDIT THIS
-TELEGRAM_ENABLED = False                   # set True after filling above
+TELEGRAM_TOKEN = "8781197507:AAGaZXDKF1Z7VelvQn6PbdDImEChVtpdrmc"     # <-- EDIT THIS
+TELEGRAM_CHAT_ID = "8442228757"    # <-- EDIT THIS
+TELEGRAM_ENABLED = True                   # set True after filling above
 
 
 # ============================================================
@@ -78,7 +80,7 @@ def send_telegram(message: str) -> None:
     if not TELEGRAM_ENABLED:
         return
     if TELEGRAM_TOKEN == "your-bot-token-here" or TELEGRAM_CHAT_ID == "your-chat-id-here":
-        print("[Telegram] Skipped — token/chat_id not configured.")
+        print("[Telegram] Skipped - token/chat_id not configured.")
         return
 
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
@@ -210,6 +212,13 @@ class BinancePublicClient:
 
             except urllib.error.URLError as exc:
                 last_exc = exc
+                # Common case on restricted networks: DNS blocks exchange domains.
+                if isinstance(exc.reason, socket.gaierror):
+                    raise RuntimeError(
+                        "DNS resolution failed for Binance endpoints. "
+                        "Your network/ISP is likely blocking crypto domains. "
+                        "Set PROXY env var (http/socks5), use a VPN, or switch network."
+                    ) from exc
                 if attempt < max_retries - 1:
                     wait_time = 2 ** attempt  # 1s, 2s, 4s
                     print(f"[Fetch] Attempt {attempt + 1}/{max_retries} failed: {exc}. Retrying in {wait_time}s...")
@@ -278,7 +287,17 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
 # ============================================================
 def fetch_ohlcv(symbol: str, timeframe: str, limit: int = DEFAULT_LIMIT, client=None) -> pd.DataFrame:
     active_client = client or exchange
-    rows = active_client.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
+    try:
+        rows = active_client.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
+    except Exception as exc:
+        # ccxt can fail on exchange metadata endpoints (e.g., /exchangeInfo) in some environments.
+        # Fall back to the direct public REST client so the bot can continue running.
+        if not isinstance(active_client, BinancePublicClient):
+            print(f"[Fetch] Primary client failed: {exc}. Falling back to public REST client.")
+            fallback_client = BinancePublicClient()
+            rows = fallback_client.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
+        else:
+            raise
     df = pd.DataFrame(rows, columns=["timestamp", "open", "high", "low", "close", "volume"])
     df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
     numeric_cols = ["open", "high", "low", "close", "volume"]
