@@ -31,7 +31,7 @@ except ImportError:
 SYMBOL = "BTC/USDT"
 EXCHANGE_NAME = "binance"
 POLL_SECONDS = 60
-DEFAULT_LIMIT = 500
+DEFAULT_LIMIT = 1200
 
 # Strategy
 TREND_EMA_FAST = 20
@@ -477,7 +477,9 @@ def fetch_all_timeframes(symbol: str, client=None, limit: int = DEFAULT_LIMIT) -
 # STRATEGY HELPERS
 # ============================================================
 def trend_bias(df: pd.DataFrame) -> str:
-    validate_dataframe(df, "trend_bias")
+    # 4H resampled streams can be shorter than lower-timeframe streams.
+    # Trend bias only needs a small recent window because EMA is EWM-based.
+    validate_dataframe(df, "trend_bias", min_rows=10)
     last = df.iloc[-1]
     ema_gap = safe_div(abs(last["ema_fast"] - last["ema_slow"]), max(last["close"], 1e-9))
     if last["ema_fast"] > last["ema_slow"] and last["close"] > last["ema_fast"] and ema_gap > 0.001:
