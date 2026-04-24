@@ -1,0 +1,2 @@
+side,entry_time,exit_time,entry_price,exit_price,stop_loss,tp1,tp2,bars_held,pnl,pnl_pct,r_multiple,result,reason
+BUY,2026-04-24 02:45:00+00:00,2026-04-24 02:50:00+00:00,78371.5,78176.11,78176.11,78723.2,78996.75,1,-77.1456,-0.007715,-1.7496,LOSS,stop_or_trailing
