@@ -29,7 +29,8 @@ except ImportError:
 # CONFIG
 # ============================================================
 SYMBOL = "BTC/USDT"
-EXCHANGE_NAME = "binance"
+EXCHANGE_NAME = os.getenv("EXCHANGE_NAME", "delta").lower()
+FALLBACK_EXCHANGES = os.getenv("FALLBACK_EXCHANGES", "delta,kucoin,bybit,binance")
 POLL_SECONDS = 60
 DEFAULT_LIMIT = 1200
 
@@ -38,11 +39,13 @@ TREND_EMA_FAST = 20
 TREND_EMA_SLOW = 50
 RSI_PERIOD = 14
 ATR_PERIOD = 14
-RISK_REWARD_1 = 1.5
-RISK_REWARD_2 = 2.5
+ADX_PERIOD = 14
+ADX_MIN_TREND = 18.0
+RISK_REWARD_1 = 1.8
+RISK_REWARD_2 = 3.2
 BASE_ATR_MULTIPLIER = 1.2
-CONSOLIDATION_BARS = 5
-CONSOLIDATION_ATR_FACTOR = 0.9
+CONSOLIDATION_BARS = 8
+CONSOLIDATION_ATR_FACTOR = 0.75
 STRONG_CANDLE_BODY_RATIO = 0.65
 STRONG_CANDLE_ATR_FACTOR = 1.8
 STRONG_CANDLE_COOLDOWN_BARS = 3
@@ -53,22 +56,31 @@ MIN_CONFIRMATION_BUCKETS = 3
 # Risk controls
 ACCOUNT_EQUITY = 10_000.0
 BASE_RISK_PER_TRADE = 0.01
-MAX_RISK_PER_TRADE = 0.02
-MAX_CONSECUTIVE_LOSSES = 4
-MAX_DRAWDOWN_PCT = 0.08
-PAUSE_BARS_AFTER_PROTECTION = 24
+MAX_RISK_PER_TRADE = 0.025
+MAX_CONSECUTIVE_LOSSES = 6
+MAX_DRAWDOWN_PCT = 0.12
+PAUSE_BARS_AFTER_PROTECTION = 12
 TRAILING_ATR_MULTIPLIER = 1.0
 
 # Execution realism / backtest
-FEE_RATE = 0.0004
-SLIPPAGE_RATE = 0.0003
+MAKER_FEE_RATE = 0.0002
+TAKER_FEE_RATE = 0.0005
+BASE_SLIPPAGE_RATE = 0.00012
+MAX_SLIPPAGE_RATE = 0.0012
+VOLATILITY_SLIPPAGE_MULTIPLIER = 0.25
+LIQUIDITY_IMPACT_COEFFICIENT = 0.75
 BACKTEST_LIMIT = 2500
 RUN_BACKTEST = os.getenv("RUN_BACKTEST", "0") == "1"
 BACKTEST_TIMEFRAME = os.getenv("BACKTEST_TIMEFRAME", "5m")
 
 # Runtime
 PAPER_MODE = True
+USE_CCXT = os.getenv("USE_CCXT", "0") == "1"
 BINANCE_PUBLIC_API = "https://api.binance.com/api/v3/klines"
+BYBIT_PUBLIC_API = "https://api.bybit.com/v5/market/kline"
+KUCOIN_PUBLIC_API = "https://api.kucoin.com/api/v1/market/candles"
+DELTA_GLOBAL_PUBLIC_API = "https://api.delta.exchange/v2/history/candles"
+DELTA_INDIA_PUBLIC_API = "https://api.india.delta.exchange/v2/history/candles"
 RECONNECT_EVERY_LOOPS = 30
 LOG_DIR = Path("logs")
 SIGNAL_LOG_PATH = LOG_DIR / "signals.csv"
@@ -238,8 +250,99 @@ def log_trade(trade: TradeResult, path: Path = TRADE_LOG_PATH) -> None:
 # ============================================================
 # HELPERS
 # ============================================================
-def normalize_symbol_for_binance(symbol: str) -> str:
+def normalize_symbol_for_public_api(symbol: str) -> str:
     return symbol.replace("/", "").upper()
+
+
+def normalize_symbol_for_kucoin(symbol: str) -> str:
+    return symbol.replace("/", "-").upper()
+
+
+def normalize_symbol_for_delta(symbol: str) -> str:
+    return symbol.replace("/", "").upper()
+
+
+def timeframe_to_bybit_interval(timeframe: str) -> str:
+    mapping = {
+        "1m": "1",
+        "3m": "3",
+        "5m": "5",
+        "15m": "15",
+        "30m": "30",
+        "1h": "60",
+        "2h": "120",
+        "4h": "240",
+        "6h": "360",
+        "12h": "720",
+        "1d": "D",
+        "1w": "W",
+        "1M": "M",
+    }
+    if timeframe not in mapping:
+        raise ValueError(f"Unsupported timeframe for Bybit: {timeframe}")
+    return mapping[timeframe]
+
+
+def timeframe_to_kucoin_interval(timeframe: str) -> str:
+    mapping = {
+        "1m": "1min",
+        "3m": "3min",
+        "5m": "5min",
+        "15m": "15min",
+        "30m": "30min",
+        "1h": "1hour",
+        "2h": "2hour",
+        "4h": "4hour",
+        "6h": "6hour",
+        "8h": "8hour",
+        "12h": "12hour",
+        "1d": "1day",
+        "1w": "1week",
+    }
+    if timeframe not in mapping:
+        raise ValueError(f"Unsupported timeframe for KuCoin: {timeframe}")
+    return mapping[timeframe]
+
+
+def timeframe_to_delta_resolution(timeframe: str) -> str:
+    mapping = {
+        "1m": "1m",
+        "3m": "3m",
+        "5m": "5m",
+        "15m": "15m",
+        "30m": "30m",
+        "1h": "1h",
+        "2h": "2h",
+        "4h": "4h",
+        "6h": "6h",
+        "1d": "1d",
+        "1w": "1w",
+    }
+    if timeframe not in mapping:
+        raise ValueError(f"Unsupported timeframe for Delta: {timeframe}")
+    return mapping[timeframe]
+
+
+def timeframe_to_seconds(timeframe: str) -> int:
+    mapping = {
+        "1m": 60,
+        "3m": 3 * 60,
+        "5m": 5 * 60,
+        "15m": 15 * 60,
+        "30m": 30 * 60,
+        "1h": 60 * 60,
+        "2h": 2 * 60 * 60,
+        "4h": 4 * 60 * 60,
+        "6h": 6 * 60 * 60,
+        "8h": 8 * 60 * 60,
+        "12h": 12 * 60 * 60,
+        "1d": 24 * 60 * 60,
+        "1w": 7 * 24 * 60 * 60,
+        "1M": 30 * 24 * 60 * 60,
+    }
+    if timeframe not in mapping:
+        raise ValueError(f"Unsupported timeframe: {timeframe}")
+    return mapping[timeframe]
 
 
 def confidence_label(score: int) -> str:
@@ -311,7 +414,7 @@ def sanitize_ohlcv(df: pd.DataFrame, context: str) -> pd.DataFrame:
 class BinancePublicClient:
     def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = DEFAULT_LIMIT) -> List[List[float]]:
         params = {
-            "symbol": normalize_symbol_for_binance(symbol),
+            "symbol": normalize_symbol_for_public_api(symbol),
             "interval": timeframe,
             "limit": limit,
         }
@@ -360,13 +463,241 @@ class BinancePublicClient:
         raise RuntimeError(f"Network error after retries: {last_exc}")
 
 
+class BybitPublicClient:
+    def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = DEFAULT_LIMIT) -> List[List[float]]:
+        params = {
+            "category": "linear",
+            "symbol": normalize_symbol_for_public_api(symbol),
+            "interval": timeframe_to_bybit_interval(timeframe),
+            "limit": limit,
+        }
+        url = f"{BYBIT_PUBLIC_API}?{urllib.parse.urlencode(params)}"
+
+        last_exc = None
+        for attempt in range(3):
+            try:
+                if requests and PROXY:
+                    proxies = {"http": PROXY, "https": PROXY}
+                    resp = requests.get(url, proxies=proxies, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+                    resp.raise_for_status()
+                    payload = resp.json()
+                else:
+                    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+                    with urllib.request.urlopen(req, timeout=15) as response:
+                        payload = json.loads(response.read().decode("utf-8"))
+
+                if payload.get("retCode") != 0:
+                    raise RuntimeError(f"Bybit API error {payload.get('retCode')}: {payload.get('retMsg')}")
+
+                raw_rows = payload.get("result", {}).get("list", [])
+                if not raw_rows:
+                    raise RuntimeError("Unexpected Bybit response format")
+
+                rows = []
+                for item in raw_rows:
+                    rows.append([
+                        int(item[0]),
+                        float(item[1]),
+                        float(item[2]),
+                        float(item[3]),
+                        float(item[4]),
+                        float(item[5]),
+                    ])
+                rows.sort(key=lambda x: x[0])
+                return rows
+
+            except urllib.error.HTTPError as exc:
+                body = exc.read().decode("utf-8", errors="ignore")
+                raise RuntimeError(f"Bybit HTTP error {exc.code}: {body}") from exc
+            except urllib.error.URLError as exc:
+                last_exc = exc
+                if isinstance(exc.reason, socket.gaierror):
+                    raise RuntimeError("DNS resolution failed for Bybit. Use PROXY/VPN or switch network.") from exc
+                time.sleep(2 ** attempt)
+            except Exception as exc:
+                last_exc = exc
+                time.sleep(2 ** attempt)
+
+        raise RuntimeError(f"Network error after retries: {last_exc}")
+
+
+class KucoinPublicClient:
+    def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = DEFAULT_LIMIT) -> List[List[float]]:
+        params = {
+            "symbol": normalize_symbol_for_kucoin(symbol),
+            "type": timeframe_to_kucoin_interval(timeframe),
+        }
+        url = f"{KUCOIN_PUBLIC_API}?{urllib.parse.urlencode(params)}"
+
+        last_exc = None
+        for attempt in range(3):
+            try:
+                if requests and PROXY:
+                    proxies = {"http": PROXY, "https": PROXY}
+                    resp = requests.get(url, proxies=proxies, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+                    resp.raise_for_status()
+                    payload = resp.json()
+                else:
+                    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+                    with urllib.request.urlopen(req, timeout=15) as response:
+                        payload = json.loads(response.read().decode("utf-8"))
+
+                if payload.get("code") != "200000":
+                    raise RuntimeError(f"KuCoin API error {payload.get('code')}: {payload.get('msg')}")
+
+                raw_rows = payload.get("data", [])
+                if not raw_rows:
+                    raise RuntimeError("Unexpected KuCoin response format")
+
+                rows = []
+                for item in raw_rows[:limit]:
+                    rows.append([
+                        int(item[0]) * 1000,
+                        float(item[1]),
+                        float(item[3]),
+                        float(item[4]),
+                        float(item[2]),
+                        float(item[5]),
+                    ])
+                rows.sort(key=lambda x: x[0])
+                return rows
+
+            except urllib.error.HTTPError as exc:
+                body = exc.read().decode("utf-8", errors="ignore")
+                raise RuntimeError(f"KuCoin HTTP error {exc.code}: {body}") from exc
+            except urllib.error.URLError as exc:
+                last_exc = exc
+                if isinstance(exc.reason, socket.gaierror):
+                    raise RuntimeError("DNS resolution failed for KuCoin. Use PROXY/VPN or switch network.") from exc
+                time.sleep(2 ** attempt)
+            except Exception as exc:
+                last_exc = exc
+                time.sleep(2 ** attempt)
+
+        raise RuntimeError(f"Network error after retries: {last_exc}")
+
+
+class DeltaPublicClient:
+    def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = DEFAULT_LIMIT) -> List[List[float]]:
+        tf_seconds = timeframe_to_seconds(timeframe)
+        end_ts = int(time.time())
+        start_ts = end_ts - (limit + 10) * tf_seconds
+        params = {
+            "resolution": timeframe_to_delta_resolution(timeframe),
+            "symbol": normalize_symbol_for_delta(symbol),
+            "start": start_ts,
+            "end": end_ts,
+        }
+
+        urls = [
+            f"{DELTA_INDIA_PUBLIC_API}?{urllib.parse.urlencode(params)}",
+            f"{DELTA_GLOBAL_PUBLIC_API}?{urllib.parse.urlencode(params)}",
+        ]
+
+        last_exc = None
+        for url in urls:
+            for attempt in range(2):
+                try:
+                    if requests and PROXY:
+                        proxies = {"http": PROXY, "https": PROXY}
+                        resp = requests.get(url, proxies=proxies, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+                        resp.raise_for_status()
+                        payload = resp.json()
+                    else:
+                        req = urllib.request.Request(
+                            url,
+                            headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
+                        )
+                        with urllib.request.urlopen(req, timeout=15) as response:
+                            payload = json.loads(response.read().decode("utf-8"))
+
+                    raw_rows = payload.get("result", payload.get("data", []))
+                    if not isinstance(raw_rows, list) or not raw_rows:
+                        raise RuntimeError("Unexpected Delta response format")
+
+                    rows: List[List[float]] = []
+                    for item in raw_rows[:limit]:
+                        if isinstance(item, dict):
+                            ts = item.get("time") or item.get("timestamp") or item.get("t")
+                            o = item.get("open") or item.get("o")
+                            h = item.get("high") or item.get("h")
+                            l = item.get("low") or item.get("l")
+                            c = item.get("close") or item.get("c")
+                            v = item.get("volume") or item.get("v") or 0
+                            if ts is None or o is None or h is None or l is None or c is None:
+                                continue
+                            ts_ms = int(float(ts) * 1000) if int(float(ts)) < 10**11 else int(float(ts))
+                            rows.append([ts_ms, float(o), float(h), float(l), float(c), float(v)])
+                        elif isinstance(item, list) and len(item) >= 6:
+                            ts = int(float(item[0]))
+                            ts_ms = ts * 1000 if ts < 10**11 else ts
+                            rows.append([ts_ms, float(item[1]), float(item[2]), float(item[3]), float(item[4]), float(item[5])])
+
+                    if not rows:
+                        raise RuntimeError("Delta returned no parseable candles")
+                    rows.sort(key=lambda x: x[0])
+                    return rows[-limit:]
+
+                except urllib.error.HTTPError as exc:
+                    body = exc.read().decode("utf-8", errors="ignore")
+                    last_exc = RuntimeError(f"Delta HTTP error {exc.code}: {body}")
+                    time.sleep(2 ** attempt)
+                except urllib.error.URLError as exc:
+                    if isinstance(exc.reason, socket.gaierror):
+                        last_exc = RuntimeError("DNS resolution failed for Delta. Use PROXY/VPN or switch network.")
+                    else:
+                        last_exc = exc
+                    time.sleep(2 ** attempt)
+                except Exception as exc:
+                    last_exc = exc
+                    time.sleep(2 ** attempt)
+
+        raise RuntimeError(f"Network error after retries: {last_exc}")
+
+
+def get_public_client(name: str):
+    exchange_name = name.lower()
+    if exchange_name == "binance":
+        return BinancePublicClient()
+    if exchange_name == "bybit":
+        return BybitPublicClient()
+    if exchange_name == "kucoin":
+        return KucoinPublicClient()
+    if exchange_name == "delta":
+        return DeltaPublicClient()
+    raise ValueError(f"Unsupported exchange for public REST fallback: {name}")
+
+
+def get_exchange_fallback_order(primary: str) -> List[str]:
+    supported = {"delta", "kucoin", "bybit", "binance"}
+    parsed = [x.strip().lower() for x in FALLBACK_EXCHANGES.split(",") if x.strip()]
+    ordered = [x for x in parsed if x in supported]
+    if primary.lower() not in ordered:
+        ordered.insert(0, primary.lower())
+
+    # Keep order stable while removing duplicates
+    deduped = []
+    seen = set()
+    for x in ordered:
+        if x not in seen:
+            deduped.append(x)
+            seen.add(x)
+    return deduped
+
+
 def get_exchange(name: str):
-    if name.lower() != "binance":
-        raise ValueError(f"Unsupported exchange: {name}")
-    if ccxt is not None:
+    exchange_name = name.lower()
+    if exchange_name not in {"binance", "bybit", "kucoin", "delta"}:
+        raise ValueError(f"Unsupported exchange: {name}. Use 'delta', 'kucoin', 'bybit', or 'binance'.")
+    if USE_CCXT and ccxt is not None:
         proxies = {"http": PROXY, "https": PROXY} if PROXY else {}
-        return ccxt.binance({"enableRateLimit": True, "proxies": proxies})
-    return BinancePublicClient()
+        exchange_class = getattr(ccxt, exchange_name, None)
+        if exchange_class is not None:
+            cfg = {"enableRateLimit": True, "proxies": proxies}
+            if exchange_name == "bybit":
+                cfg["options"] = {"defaultType": "linear"}
+            return exchange_class(cfg)
+    return get_public_client(exchange_name)
 
 
 def refresh_exchange_client() -> object:
@@ -397,6 +728,25 @@ def atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     return tr.rolling(period, min_periods=period).mean()
 
 
+def dmi_adx(df: pd.DataFrame, period: int = 14) -> Tuple[pd.Series, pd.Series, pd.Series]:
+    up_move = df["high"].diff()
+    down_move = -df["low"].diff()
+    plus_dm = up_move.where((up_move > down_move) & (up_move > 0), 0.0)
+    minus_dm = down_move.where((down_move > up_move) & (down_move > 0), 0.0)
+
+    high_low = df["high"] - df["low"]
+    high_close = (df["high"] - df["close"].shift()).abs()
+    low_close = (df["low"] - df["close"].shift()).abs()
+    tr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
+    atr_smoothed = tr.ewm(alpha=1 / period, min_periods=period, adjust=False).mean()
+
+    plus_di = 100 * safe_div_series(plus_dm.ewm(alpha=1 / period, min_periods=period, adjust=False).mean(), atr_smoothed)
+    minus_di = 100 * safe_div_series(minus_dm.ewm(alpha=1 / period, min_periods=period, adjust=False).mean(), atr_smoothed)
+    dx = 100 * ((plus_di - minus_di).abs() / (plus_di + minus_di).replace(0, math.nan))
+    adx = dx.ewm(alpha=1 / period, min_periods=period, adjust=False).mean()
+    return plus_di.fillna(0), minus_di.fillna(0), adx.fillna(0)
+
+
 def macd(close: pd.Series) -> Tuple[pd.Series, pd.Series, pd.Series]:
     ema_12 = close.ewm(span=12, adjust=False).mean()
     ema_26 = close.ewm(span=26, adjust=False).mean()
@@ -416,6 +766,7 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     out["hh_10"] = out["high"].rolling(10, min_periods=10).max()
     out["ll_10"] = out["low"].rolling(10, min_periods=10).min()
     out["vol_ma20"] = out["volume"].rolling(20, min_periods=20).mean()
+    out["vol_std20"] = out["volume"].rolling(20, min_periods=20).std()
     out["range"] = out["high"] - out["low"]
     out["body"] = (out["close"] - out["open"]).abs()
     out["body_ratio"] = safe_div_series(out["body"], out["range"].replace(0, math.nan)).fillna(0)
@@ -425,6 +776,14 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     out["macd_hist"] = mh
     out["support_20"] = out["low"].rolling(20, min_periods=20).min()
     out["resistance_20"] = out["high"].rolling(20, min_periods=20).max()
+    plus_di, minus_di, adx = dmi_adx(out, ADX_PERIOD)
+    out["plus_di"] = plus_di
+    out["minus_di"] = minus_di
+    out["adx"] = adx
+    out["swing_low_30"] = out["low"].rolling(30, min_periods=10).min()
+    out["swing_high_30"] = out["high"].rolling(30, min_periods=10).max()
+    out["swing_low_60"] = out["low"].rolling(60, min_periods=20).min()
+    out["swing_high_60"] = out["high"].rolling(60, min_periods=20).max()
     return out
 
 
@@ -436,11 +795,24 @@ def fetch_ohlcv(symbol: str, timeframe: str, limit: int = DEFAULT_LIMIT, client=
     try:
         rows = active_client.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
     except Exception as exc:
-        if not isinstance(active_client, BinancePublicClient):
-            print(f"[Fetch] Primary client failed: {exc}. Falling back to public REST.")
-            rows = BinancePublicClient().fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
-        else:
-            raise
+        print(f"[Fetch] Primary client failed: {exc}")
+        rows = None
+        last_exc = exc
+        fallback_order = get_exchange_fallback_order(EXCHANGE_NAME)
+        for ex_name in fallback_order:
+            public_client = get_public_client(ex_name)
+            if isinstance(active_client, type(public_client)):
+                continue
+            try:
+                print(f"[Fetch] Trying fallback: {ex_name} public REST")
+                rows = public_client.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
+                break
+            except Exception as fallback_exc:
+                last_exc = fallback_exc
+                print(f"[Fetch] Fallback {ex_name} failed: {fallback_exc}")
+
+        if rows is None:
+            raise RuntimeError(f"All exchange fallbacks failed. Last error: {last_exc}") from last_exc
 
     df = pd.DataFrame(rows, columns=["timestamp", "open", "high", "low", "close", "volume"])
     df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
@@ -494,11 +866,14 @@ def market_regime(df_15m: pd.DataFrame) -> str:
     last = df_15m.iloc[-1]
     atr_val = last["atr"] if pd.notna(last["atr"]) else 0.0
     ema_dist = abs(last["ema_fast"] - last["ema_slow"])
+    adx_val = float(last.get("adx", 0.0) or 0.0)
     if atr_val <= 0:
         return "range"
     ratio = ema_dist / atr_val
-    if ratio >= 1.3:
+    if adx_val >= 25 and ratio >= 1.1:
         return "trend"
+    if adx_val <= 16:
+        return "chop"
     return "chop"
 
 
@@ -560,55 +935,93 @@ def candle_patterns(df: pd.DataFrame) -> Dict[str, str]:
     return {"direction": direction, "labels": ",".join(pattern) if pattern else "none", "inside_bar": "yes" if inside_bar else "no"}
 
 
-def volume_spike(df: pd.DataFrame) -> bool:
-    validate_dataframe(df, "volume_spike")
-    last = df.iloc[-1]
-    if pd.isna(last.get("vol_ma20", math.nan)):
+def nearest_structural_levels(df: pd.DataFrame, lookback: int = 80) -> Tuple[Optional[float], Optional[float]]:
+    validate_dataframe(df, "nearest_structural_levels")
+    look = df.tail(lookback).copy()
+    if len(look) < 10:
+        return None, None
+
+    current = float(look.iloc[-1]["close"])
+    support_candidates = []
+    resistance_candidates = []
+    for window in (20, 30, 60):
+        low_col = f"swing_low_{window}"
+        high_col = f"swing_high_{window}"
+        if low_col in look and pd.notna(look.iloc[-1][low_col]):
+            support_candidates.append(float(look.iloc[-1][low_col]))
+        if high_col in look and pd.notna(look.iloc[-1][high_col]):
+            resistance_candidates.append(float(look.iloc[-1][high_col]))
+
+    def nearest(values: List[float], prefer_below: bool) -> Optional[float]:
+        if not values:
+            return None
+        filtered = [v for v in values if v <= current] if prefer_below else [v for v in values if v >= current]
+        if not filtered:
+            return None
+        return min(filtered, key=lambda x: abs(current - x))
+
+    return nearest(support_candidates, True), nearest(resistance_candidates, False)
+
+
+def volume_confirmation(df: pd.DataFrame, direction: str) -> bool:
+    validate_dataframe(df, "volume_confirmation")
+    if direction not in {"bullish", "bearish"}:
         return False
-    return last["volume"] >= last["vol_ma20"] * VOLUME_SPIKE_MULTIPLIER
+    last = df.iloc[-1]
+    vol_ma = float(last.get("vol_ma20", math.nan))
+    vol_std = float(last.get("vol_std20", math.nan))
+    if not math.isfinite(vol_ma) or vol_ma <= 0:
+        return False
+
+    vol_z = safe_div(float(last["volume"]) - vol_ma, vol_std if math.isfinite(vol_std) and vol_std > 0 else vol_ma)
+    range_ok = float(last.get("range", 0.0) or 0.0) >= float(last.get("atr", 0.0) or 0.0) * 0.8
+    close_up = float(last["close"]) > float(last["open"])
+    dir_ok = close_up if direction == "bullish" else not close_up
+    return vol_z >= 1.0 and range_ok and dir_ok
 
 
 def near_sr_zone(df: pd.DataFrame) -> str:
     validate_dataframe(df, "near_sr_zone")
     last = df.iloc[-1]
     atr_val = last["atr"] if pd.notna(last["atr"]) and last["atr"] > 0 else last["close"] * 0.002
-    support = last.get("support_20", math.nan)
-    resistance = last.get("resistance_20", math.nan)
+    support, resistance = nearest_structural_levels(df, lookback=80)
 
-    if pd.notna(support) and abs(last["close"] - support) <= atr_val * 0.6:
+    if support is not None and abs(last["close"] - support) <= atr_val * 0.9:
         return "support"
-    if pd.notna(resistance) and abs(last["close"] - resistance) <= atr_val * 0.6:
+    if resistance is not None and abs(last["close"] - resistance) <= atr_val * 0.9:
         return "resistance"
     return "none"
 
 
 def order_block_signal(df: pd.DataFrame) -> str:
     validate_dataframe(df, "order_block_signal")
-    look = df.tail(ORDER_BLOCK_LOOKBACK).copy()
-    if len(look) < 12:
+    look = df.tail(max(ORDER_BLOCK_LOOKBACK, 40)).copy()
+    if len(look) < 20:
         return "none"
 
-    atr_mean = look["atr"].dropna().tail(10).mean()
+    atr_mean = look["atr"].dropna().tail(20).mean()
     if pd.isna(atr_mean) or atr_mean <= 0:
         return "none"
 
-    for i in range(len(look) - 6, 1, -1):
+    latest = float(look.iloc[-1]["close"])
+    for i in range(len(look) - 8, 3, -1):
         candle = look.iloc[i]
-        future = look.iloc[i + 1 : i + 4]
-        impulse = future["close"].iloc[-1] - candle["close"]
+        next_3 = look.iloc[i + 1 : i + 4]
+        if len(next_3) < 3:
+            continue
+        impulse = next_3["close"].iloc[-1] - candle["close"]
+        impulse_strength = abs(impulse) / max(atr_mean, 1e-9)
+        body_strength = safe_div(abs(candle["close"] - candle["open"]), max(candle["high"] - candle["low"], 1e-9))
+        if impulse_strength < 1.2 or body_strength < 0.4:
+            continue
 
-        if candle["close"] < candle["open"] and impulse > atr_mean * 1.5:
-            zone_low = candle["low"]
-            zone_high = candle["high"]
-            latest = look.iloc[-1]["close"]
-            if zone_low <= latest <= zone_high * 1.01:
+        zone_low = float(min(candle["open"], candle["close"]))
+        zone_high = float(max(candle["open"], candle["close"]))
+        if candle["close"] < candle["open"] and impulse > 0:
+            if zone_low * 0.995 <= latest <= zone_high * 1.01:
                 return "bullish"
-
-        if candle["close"] > candle["open"] and impulse < -atr_mean * 1.5:
-            zone_low = candle["low"]
-            zone_high = candle["high"]
-            latest = look.iloc[-1]["close"]
-            if zone_low * 0.99 <= latest <= zone_high:
+        if candle["close"] > candle["open"] and impulse < 0:
+            if zone_low * 0.99 <= latest <= zone_high * 1.005:
                 return "bearish"
 
     return "none"
@@ -633,14 +1046,19 @@ def cooldown_filter(df_5m: pd.DataFrame) -> bool:
 
 def consolidation_before_breakout(df_15m: pd.DataFrame) -> bool:
     validate_dataframe(df_15m, "consolidation_before_breakout")
-    look = df_15m.tail(CONSOLIDATION_BARS + 1).iloc[:-1]
-    if len(look) < CONSOLIDATION_BARS:
-        return False
-    atr_mean = look["atr"].dropna().mean()
-    if pd.isna(atr_mean) or atr_mean <= 0:
-        return False
-    width = look["high"].max() - look["low"].min()
-    return width <= atr_mean * CONSOLIDATION_ATR_FACTOR * CONSOLIDATION_BARS
+    windows = sorted({CONSOLIDATION_BARS, 5, 8, 12})
+    for window in windows:
+        look = df_15m.tail(window + 1).iloc[:-1]
+        if len(look) < window:
+            continue
+        atr_mean = look["atr"].dropna().mean()
+        if pd.isna(atr_mean) or atr_mean <= 0:
+            continue
+        width = float(look["high"].max() - look["low"].min())
+        compression = safe_div(width, atr_mean * window)
+        if compression <= CONSOLIDATION_ATR_FACTOR:
+            return True
+    return False
 
 
 def news_risk_active(ts: pd.Timestamp) -> bool:
@@ -684,8 +1102,10 @@ class RiskGuard:
             self.consecutive_losses = 0
 
         drawdown = safe_div((self.start_equity - self.equity), self.start_equity)
-        if self.consecutive_losses >= MAX_CONSECUTIVE_LOSSES or drawdown >= MAX_DRAWDOWN_PCT:
-            self.pause_bars_left = PAUSE_BARS_AFTER_PROTECTION
+        if drawdown >= MAX_DRAWDOWN_PCT and self.consecutive_losses >= MAX_CONSECUTIVE_LOSSES:
+            self.pause_bars_left = max(self.pause_bars_left, PAUSE_BARS_AFTER_PROTECTION)
+        elif drawdown >= MAX_DRAWDOWN_PCT or self.consecutive_losses >= MAX_CONSECUTIVE_LOSSES:
+            self.pause_bars_left = max(self.pause_bars_left, max(6, PAUSE_BARS_AFTER_PROTECTION // 2))
 
     def tick(self) -> None:
         if self.pause_bars_left > 0:
@@ -704,47 +1124,95 @@ def volatility_state(last_row: pd.Series) -> str:
     return "normal"
 
 
-def dynamic_risk_pct(score: int, vol_state: str) -> float:
-    conf_factor = min(max(score / 8.0, 0.45), 1.25)
-    vol_factor = {"high": 0.6, "normal": 1.0, "low": 1.1}.get(vol_state, 1.0)
-    risk_pct = BASE_RISK_PER_TRADE * conf_factor * vol_factor
-    return min(max(risk_pct, 0.003), MAX_RISK_PER_TRADE)
+def dynamic_risk_pct(score: int, vol_state: str, regime: str, adx_value: float) -> float:
+    score_factor = min(max((score - 3) / 5.5, 0.4), 1.4)
+    adx_factor = min(max(adx_value / 25.0, 0.7), 1.25)
+    regime_factor = 1.08 if regime == "trend" else 0.85
+    vol_factor = {"high": 0.72, "normal": 1.0, "low": 0.95}.get(vol_state, 1.0)
+    risk_pct = BASE_RISK_PER_TRADE * score_factor * adx_factor * regime_factor * vol_factor
+    return min(max(risk_pct, 0.0025), MAX_RISK_PER_TRADE)
 
 
 def dynamic_atr_multiplier(regime: str, vol_state: str) -> float:
-    regime_factor = 1.0 if regime == "trend" else 1.3
-    vol_factor = {"high": 1.15, "normal": 1.0, "low": 0.95}.get(vol_state, 1.0)
+    regime_factor = 0.95 if regime == "trend" else 1.25
+    vol_factor = {"high": 1.2, "normal": 1.0, "low": 0.9}.get(vol_state, 1.0)
     return BASE_ATR_MULTIPLIER * regime_factor * vol_factor
+
+
+def structure_stop(df_5m: pd.DataFrame, side: str, entry: float, fallback_dist: float) -> float:
+    look = df_5m.tail(50)
+    if look.empty:
+        return entry - fallback_dist if side == "BUY" else entry + fallback_dist
+    if side == "BUY":
+        swing = look["low"].rolling(6, min_periods=3).min().iloc[-1]
+        if pd.notna(swing):
+            return min(entry - fallback_dist * 0.8, float(swing) - fallback_dist * 0.25)
+        return entry - fallback_dist
+    swing = look["high"].rolling(6, min_periods=3).max().iloc[-1]
+    if pd.notna(swing):
+        return max(entry + fallback_dist * 0.8, float(swing) + fallback_dist * 0.25)
+    return entry + fallback_dist
+
+
+def dynamic_targets(side: str, entry: float, risk_distance: float, regime: str, adx_value: float) -> Tuple[float, float]:
+    rr1 = RISK_REWARD_1
+    rr2 = RISK_REWARD_2
+    if regime == "trend":
+        rr1 += 0.2
+        rr2 += 0.8
+    if adx_value >= 30:
+        rr2 += 0.6
+
+    if side == "BUY":
+        return entry + risk_distance * rr1, entry + risk_distance * rr2
+    return entry - risk_distance * rr1, entry - risk_distance * rr2
+
+
+def estimate_slippage_rate(atr_pct: float, position_size: float, vol_ma20: float, regime: str) -> float:
+    vol_component = min(max(atr_pct / 100.0, 0.0005), 0.02) * VOLATILITY_SLIPPAGE_MULTIPLIER
+    liquidity_denom = max(vol_ma20, 1.0)
+    size_ratio = min(position_size / liquidity_denom, 1.0)
+    liquidity_component = size_ratio * LIQUIDITY_IMPACT_COEFFICIENT * 0.001
+    regime_component = 0.00008 if regime == "chop" else 0.0
+    slip = BASE_SLIPPAGE_RATE + vol_component + liquidity_component + regime_component
+    return min(max(slip, BASE_SLIPPAGE_RATE), MAX_SLIPPAGE_RATE)
+
+
+def estimate_transaction_cost(entry: float, exit_price: float, size: float, atr_pct: float, vol_ma20: float, regime: str) -> Tuple[float, float]:
+    notional = (entry + exit_price) * size
+    fee_rate = TAKER_FEE_RATE
+    fees = notional * fee_rate
+    slippage_rate = estimate_slippage_rate(atr_pct, size, vol_ma20, regime)
+    slippage = notional * slippage_rate
+    return fees, slippage
 
 
 def build_trade_levels(
     side: str,
+    df_5m: pd.DataFrame,
     entry: float,
     current_atr: float,
     score: int,
     regime: str,
     vol_state: str,
+    adx_value: float,
     equity: float,
 ) -> Tuple[float, float, float, float, float, float]:
     safe_atr = current_atr if pd.notna(current_atr) and current_atr > 0 else entry * 0.002
     atr_mult = dynamic_atr_multiplier(regime, vol_state)
-    risk_distance = max(safe_atr * atr_mult, entry * 0.0015)
+    atr_stop = max(safe_atr * atr_mult, entry * 0.0015)
+    sl = structure_stop(df_5m, side, entry, atr_stop)
+    risk_distance = max(abs(entry - sl), entry * 0.0012)
 
-    if side == "BUY":
-        sl = entry - risk_distance
-        tp1 = entry + risk_distance * RISK_REWARD_1
-        tp2 = entry + risk_distance * RISK_REWARD_2
-    elif side == "SELL":
-        sl = entry + risk_distance
-        tp1 = entry - risk_distance * RISK_REWARD_1
-        tp2 = entry - risk_distance * RISK_REWARD_2
+    if side in {"BUY", "SELL"}:
+        tp1, tp2 = dynamic_targets(side, entry, risk_distance, regime, adx_value)
     else:
         raise ValueError("side must be BUY or SELL")
 
-    risk_pct = dynamic_risk_pct(score, vol_state)
+    risk_pct = dynamic_risk_pct(score, vol_state, regime, adx_value)
     risk_amount = equity * risk_pct
     position_size = safe_div(risk_amount, risk_distance)
-    trailing_dist = safe_atr * TRAILING_ATR_MULTIPLIER
+    trailing_dist = max(safe_atr * TRAILING_ATR_MULTIPLIER, risk_distance * 0.6)
 
     return (
         round(sl, 2),
@@ -754,6 +1222,34 @@ def build_trade_levels(
         max(position_size, 0.0),
         round(trailing_dist, 2),
     )
+
+
+def score_weight_profile(regime: str, adx_value: float) -> Dict[str, float]:
+    base = {
+        "trend": 1.0,
+        "structure": 1.0,
+        "momentum": 1.0,
+        "trigger": 1.0,
+        "price_action": 0.8,
+        "confluence": 1.0,
+        "volume": 0.7,
+    }
+    if regime == "trend":
+        base["trend"] = 1.3
+        base["trigger"] = 1.2
+        base["volume"] = 0.9
+    else:
+        base["confluence"] = 1.2
+        base["price_action"] = 1.0
+        base["trigger"] = 0.8
+
+    if adx_value >= 28:
+        base["trend"] += 0.2
+        base["momentum"] += 0.15
+    elif adx_value <= 16:
+        base["trigger"] -= 0.2
+        base["momentum"] -= 0.1
+    return base
 
 
 # ============================================================
@@ -776,11 +1272,13 @@ def analyze_market(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[Sig
     ts = pd.Timestamp(last_5m["timestamp"])
     regime = market_regime(df_15m)
     vol_state = volatility_state(last_15m)
+    adx_15m = float(last_15m.get("adx", 0.0) or 0.0)
+    weights = score_weight_profile(regime, adx_15m)
 
     reasons: List[str] = []
     rejected: List[str] = []
-    bull_score = 0
-    bear_score = 0
+    bull_score = 0.0
+    bear_score = 0.0
     buckets_bull = set()
     buckets_bear = set()
 
@@ -793,89 +1291,92 @@ def analyze_market(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[Sig
 
     # Trend bucket
     if bias_4h == "bullish":
-        bull_score += 2
+        bull_score += 2.0 * weights["trend"]
         buckets_bull.add("trend")
         reasons.append("4H bullish trend")
     elif bias_4h == "bearish":
-        bear_score += 2
+        bear_score += 2.0 * weights["trend"]
         buckets_bear.add("trend")
         reasons.append("4H bearish trend")
 
     if bias_1h == "bullish":
-        bull_score += 2
+        bull_score += 2.0 * weights["structure"]
         buckets_bull.add("structure")
         reasons.append("1H bullish structure")
     elif bias_1h == "bearish":
-        bear_score += 2
+        bear_score += 2.0 * weights["structure"]
         buckets_bear.add("structure")
         reasons.append("1H bearish structure")
 
     # Momentum bucket
     if last_15m["rsi"] > 55:
-        bull_score += 1
+        bull_score += 1.0 * weights["momentum"]
         buckets_bull.add("momentum")
         reasons.append("RSI bullish")
     elif last_15m["rsi"] < 45:
-        bear_score += 1
+        bear_score += 1.0 * weights["momentum"]
         buckets_bear.add("momentum")
         reasons.append("RSI bearish")
 
     if last_15m["macd"] > last_15m["macd_signal"] and last_15m["macd_hist"] > 0:
-        bull_score += 1
+        bull_score += 1.0 * weights["momentum"]
         buckets_bull.add("momentum")
         reasons.append("MACD bullish")
     elif last_15m["macd"] < last_15m["macd_signal"] and last_15m["macd_hist"] < 0:
-        bear_score += 1
+        bear_score += 1.0 * weights["momentum"]
         buckets_bear.add("momentum")
         reasons.append("MACD bearish")
 
     # Trigger bucket
     if breakout_15m == "bullish":
-        bull_score += 1
+        bull_score += 1.0 * weights["trigger"]
         buckets_bull.add("trigger")
         reasons.append("15M breakout up")
     elif breakout_15m == "bearish":
-        bear_score += 1
+        bear_score += 1.0 * weights["trigger"]
         buckets_bear.add("trigger")
         reasons.append("15M breakout down")
 
     if patterns["direction"] == "bullish":
-        bull_score += 1
+        bull_score += 1.0 * weights["price_action"]
         buckets_bull.add("price_action")
         reasons.append(f"5M pattern {patterns['labels']}")
     elif patterns["direction"] == "bearish":
-        bear_score += 1
+        bear_score += 1.0 * weights["price_action"]
         buckets_bear.add("price_action")
         reasons.append(f"5M pattern {patterns['labels']}")
 
     # Confluence bucket
     if sr == "support":
-        bull_score += 1
+        bull_score += 1.0 * weights["confluence"]
         buckets_bull.add("confluence")
         reasons.append("Near support zone")
     elif sr == "resistance":
-        bear_score += 1
+        bear_score += 1.0 * weights["confluence"]
         buckets_bear.add("confluence")
         reasons.append("Near resistance zone")
 
     if ob == "bullish":
-        bull_score += 1
+        bull_score += 1.0 * weights["confluence"]
         buckets_bull.add("confluence")
         reasons.append("Bullish order block")
     elif ob == "bearish":
-        bear_score += 1
+        bear_score += 1.0 * weights["confluence"]
         buckets_bear.add("confluence")
         reasons.append("Bearish order block")
 
-    if volume_spike(df_5m):
+    if breakout_15m in {"bullish", "bearish"} and volume_confirmation(df_5m, breakout_15m):
         if bull_score > bear_score:
-            bull_score += 1
+            bull_score += 1.0 * weights["volume"]
             buckets_bull.add("volume")
             reasons.append("Volume spike confirms move")
         elif bear_score > bull_score:
-            bear_score += 1
+            bear_score += 1.0 * weights["volume"]
             buckets_bear.add("volume")
             reasons.append("Volume spike confirms move")
+
+    if breakout_15m != "none" and adx_15m < ADX_MIN_TREND:
+        rejected.append("weak_trend_adx_filter")
 
     if cooldown_filter(df_5m):
         rejected.append("cooldown_after_strong_candle")
@@ -890,12 +1391,12 @@ def analyze_market(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[Sig
         rejected.append("risk_guard_pause_active")
 
     side = "WAIT"
-    score = max(bull_score, bear_score)
+    score = int(round(max(bull_score, bear_score)))
 
     # Require confluence across multiple categories
-    if bull_score >= 6 and bull_score > bear_score and len(buckets_bull) >= MIN_CONFIRMATION_BUCKETS:
+    if bull_score >= 6.0 and bull_score > bear_score and len(buckets_bull) >= MIN_CONFIRMATION_BUCKETS:
         side = "BUY"
-    elif bear_score >= 6 and bear_score > bull_score and len(buckets_bear) >= MIN_CONFIRMATION_BUCKETS:
+    elif bear_score >= 6.0 and bear_score > bull_score and len(buckets_bear) >= MIN_CONFIRMATION_BUCKETS:
         side = "SELL"
 
     if rejected:
@@ -905,8 +1406,8 @@ def analyze_market(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[Sig
         "timestamp": ts,
         "regime": regime,
         "volatility_state": vol_state,
-        "bull_score": bull_score,
-        "bear_score": bear_score,
+        "bull_score": round(bull_score, 2),
+        "bear_score": round(bear_score, 2),
     }
 
     if side == "WAIT":
@@ -929,11 +1430,13 @@ def analyze_market(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[Sig
     entry = round(float(last_5m["close"]), 2)
     sl, tp1, tp2, risk_pct, pos_size, trailing_dist = build_trade_levels(
         side=side,
+        df_5m=df_5m,
         entry=entry,
         current_atr=float(last_5m["atr"]),
         score=score,
         regime=regime,
         vol_state=vol_state,
+        adx_value=adx_15m,
         equity=guard.equity,
     )
 
@@ -1047,8 +1550,12 @@ class PaperTradeTracker:
             return None
 
         gross = (exit_price - entry) * sign * t["size"]
-        fees = (entry + exit_price) * t["size"] * FEE_RATE
-        slippage = (entry + exit_price) * t["size"] * SLIPPAGE_RATE
+        entry_row = candles.iloc[0]
+        atr_pct_entry = float(entry_row.get("atr_pct", 0.8) or 0.8)
+        vol_ma_entry = float(entry_row.get("vol_ma20", 0.0) or 0.0)
+        adx_entry = float(entry_row.get("adx", 0.0) or 0.0)
+        regime_hint = "trend" if adx_entry >= 25 else "chop"
+        fees, slippage = estimate_transaction_cost(entry, exit_price, t["size"], atr_pct_entry, vol_ma_entry, regime_hint)
         pnl = gross - fees - slippage
         risk_amt = max(t["risk_distance"] * t["size"], 1e-9)
 
@@ -1161,7 +1668,12 @@ def run_backtest(symbol: str, limit: int = BACKTEST_LIMIT) -> None:
         # Backtest entry on next candle open with slippage
         if signal.action in {"BUY", "SELL"} and tracker.open_trade is None and i + 1 < len(df_5m):
             next_open = float(df_5m.iloc[i + 1]["open"])
-            slip = next_open * SLIPPAGE_RATE
+            row = df_5m.iloc[i]
+            atr_pct_now = float(row.get("atr_pct", 0.8) or 0.8)
+            vol_ma_now = float(row.get("vol_ma20", 0.0) or 0.0)
+            regime_hint = "trend" if float(row.get("adx", 0.0) or 0.0) >= 25 else "chop"
+            slip_rate = estimate_slippage_rate(atr_pct_now, signal.position_size, vol_ma_now, regime_hint)
+            slip = next_open * slip_rate
             entry = next_open + slip if signal.action == "BUY" else next_open - slip
 
             shifted_signal = Signal(
@@ -1259,7 +1771,7 @@ def run_tests() -> None:
     assert confidence_label(5) == "Medium"
     assert confidence_label(2) == "Low"
 
-    sl, tp1, tp2, risk_pct, size, trail = build_trade_levels("BUY", 100.0, 1.2, 7, "trend", "normal", 10000)
+    sl, tp1, tp2, risk_pct, size, trail = build_trade_levels("BUY", up, 100.0, 1.2, 7, "trend", "normal", 28.0, 10000)
     assert sl < 100.0 < tp1 < tp2
     assert risk_pct > 0
     assert size > 0
@@ -1290,7 +1802,10 @@ def main() -> None:
     global exchange
 
     print(f"Starting bot for {SYMBOL} on {EXCHANGE_NAME}")
-    print(f"Data source: {'ccxt' if ccxt is not None else 'binance-public-rest'}")
+    if USE_CCXT and ccxt is not None:
+        print("Data source: ccxt")
+    else:
+        print(f"Data source: {EXCHANGE_NAME}-public-rest")
     print(f"Proxy: {PROXY or 'None'}")
     print(f"Telegram: {'enabled' if TELEGRAM_ENABLED else 'disabled'}")
     print(f"Backtest mode: {RUN_BACKTEST}")

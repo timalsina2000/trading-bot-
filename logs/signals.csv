@@ -1,0 +1,101 @@
+timestamp,symbol,action,confidence,score,entry,stop_loss,tp1,tp2,risk_pct,position_size,trailing_distance,regime,volatility_state,bull_score,bear_score,reason,rejected_reason
+2026-04-23 07:50:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,4,1,4H bullish trend | MACD bullish | 5M pattern bearish_engulf | Bullish order block,
+2026-04-23 07:50:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,4,1,4H bullish trend | MACD bullish | 5M pattern bearish_engulf | Bullish order block,
+2026-04-23 09:20:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:20:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:20:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:20:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,3,3,4H bullish trend | RSI bearish | MACD bearish | Near support zone | Bearish order block,
+2026-04-23 09:25:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:25:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:25:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:25:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:30:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:30:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:30:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:30:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:30:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:35:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:35:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:35:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:35:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:35:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:40:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:40:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:40:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:40:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,3,2,4H bullish trend | RSI bearish | MACD bearish | Bullish order block,
+2026-04-23 09:40:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | Bearish order block,
+2026-04-23 09:45:00+00:00,BTC/USDT,WAIT,Low,2,,,,,0.0,0.0,,chop,low,2,2,4H bullish trend | RSI bearish | MACD bearish,
+2026-04-23 09:45:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | 5M pattern bearish_engulf,
+2026-04-23 09:45:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | 5M pattern bearish_engulf,
+2026-04-23 09:45:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,3,3,4H bullish trend | RSI bearish | MACD bearish | 5M pattern bearish_engulf | Near support zone,
+2026-04-23 09:45:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | 5M pattern bearish_engulf,
+2026-04-23 09:50:00+00:00,BTC/USDT,WAIT,Low,2,,,,,0.0,0.0,,chop,low,2,2,4H bullish trend | RSI bearish | MACD bearish,
+2026-04-23 09:50:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,3,2,"4H bullish trend | RSI bearish | MACD bearish | 5M pattern bullish_pin,inside_bar",
+2026-04-23 09:50:00+00:00,BTC/USDT,WAIT,Low,2,,,,,0.0,0.0,,chop,low,2,2,4H bullish trend | RSI bearish | MACD bearish,
+2026-04-23 09:50:00+00:00,BTC/USDT,WAIT,Low,2,,,,,0.0,0.0,,chop,low,2,2,4H bullish trend | RSI bearish | MACD bearish,
+2026-04-23 09:50:00+00:00,BTC/USDT,WAIT,Low,2,,,,,0.0,0.0,,chop,low,2,2,4H bullish trend | RSI bearish | MACD bearish,
+2026-04-23 09:55:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,"4H bullish trend | RSI bearish | MACD bearish | 5M pattern bearish_engulf,bearish_pin",
+2026-04-23 09:55:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,"4H bullish trend | RSI bearish | MACD bearish | 5M pattern bearish_engulf,bearish_pin",
+2026-04-23 09:55:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | 5M pattern bearish_pin,
+2026-04-23 09:55:00+00:00,BTC/USDT,WAIT,Low,2,,,,,0.0,0.0,,chop,low,2,2,4H bullish trend | RSI bearish | MACD bearish,
+2026-04-23 09:55:00+00:00,BTC/USDT,WAIT,Low,2,,,,,0.0,0.0,,chop,low,2,2,4H bullish trend | RSI bearish | MACD bearish,
+2026-04-23 10:00:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,3,2,"4H bullish trend | RSI bearish | MACD bearish | 5M pattern bullish_pin,inside_bar",
+2026-04-23 10:00:00+00:00,BTC/USDT,WAIT,Low,2,,,,,0.0,0.0,,chop,low,2,2,4H bullish trend | RSI bearish | MACD bearish,
+2026-04-23 10:00:00+00:00,BTC/USDT,WAIT,Low,2,,,,,0.0,0.0,,chop,low,2,2,4H bullish trend | RSI bearish | MACD bearish,
+2026-04-23 10:00:00+00:00,BTC/USDT,WAIT,Low,2,,,,,0.0,0.0,,chop,low,2,2,4H bullish trend | RSI bearish | MACD bearish,
+2026-04-23 10:00:00+00:00,BTC/USDT,WAIT,Low,2,,,,,0.0,0.0,,chop,low,2,2,4H bullish trend | RSI bearish | MACD bearish,
+2026-04-23 10:05:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,2,4,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Volume spike confirms move,
+2026-04-23 10:05:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,2,4,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Volume spike confirms move,
+2026-04-23 10:05:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,2,4,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Volume spike confirms move,
+2026-04-23 10:05:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,3,3,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Near support zone,
+2026-04-23 10:05:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,3,3,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Near support zone,
+2026-04-23 10:10:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,3,3,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Near support zone,cooldown_after_strong_candle
+2026-04-23 10:10:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,3,3,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Near support zone,cooldown_after_strong_candle
+2026-04-23 10:10:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,3,3,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Near support zone,cooldown_after_strong_candle
+2026-04-23 10:10:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,3,3,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Near support zone,cooldown_after_strong_candle
+2026-04-23 10:10:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,3,3,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Near support zone,cooldown_after_strong_candle
+2026-04-23 10:15:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,3,2,4H bullish trend | RSI bearish | MACD bearish | Near support zone,cooldown_after_strong_candle
+2026-04-23 10:15:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,3,2,4H bullish trend | RSI bearish | MACD bearish | Near support zone,cooldown_after_strong_candle
+2026-04-23 10:15:00+00:00,BTC/USDT,WAIT,Low,2,,,,,0.0,0.0,,chop,low,2,2,4H bullish trend | RSI bearish | MACD bearish,cooldown_after_strong_candle
+2026-04-23 10:15:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,3,2,4H bullish trend | RSI bearish | MACD bearish | Near support zone,cooldown_after_strong_candle
+2026-04-23 10:20:00+00:00,BTC/USDT,WAIT,Low,2,,,,,0.0,0.0,,chop,low,2,2,4H bullish trend | RSI bearish | MACD bearish,cooldown_after_strong_candle
+2026-04-23 10:20:00+00:00,BTC/USDT,WAIT,Low,2,,,,,0.0,0.0,,chop,low,2,2,4H bullish trend | RSI bearish | MACD bearish,cooldown_after_strong_candle
+2026-04-23 10:20:00+00:00,BTC/USDT,WAIT,Low,2,,,,,0.0,0.0,,chop,low,2,2,4H bullish trend | RSI bearish | MACD bearish,cooldown_after_strong_candle
+2026-04-23 10:20:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,2,3,4H bullish trend | RSI bearish | MACD bearish | 5M pattern bearish_pin,cooldown_after_strong_candle
+2026-04-23 10:20:00+00:00,BTC/USDT,WAIT,Low,2,,,,,0.0,0.0,,chop,low,2,2,4H bullish trend | RSI bearish | MACD bearish,cooldown_after_strong_candle
+2026-04-23 10:25:00+00:00,BTC/USDT,WAIT,Low,2,,,,,0.0,0.0,,chop,low,2,2,4H bullish trend | RSI bearish | MACD bearish,
+2026-04-23 10:25:00+00:00,BTC/USDT,WAIT,Low,2,,,,,0.0,0.0,,chop,low,2,2,4H bullish trend | RSI bearish | MACD bearish,
+2026-04-23 14:05:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,3,2,4H bullish trend | RSI bearish | MACD bullish | Bearish order block,
+2026-04-23 14:05:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,3,1,4H bullish trend | MACD bullish | Bearish order block,
+2026-04-23 14:10:00+00:00,BTC/USDT,WAIT,Low,3,,,,,0.0,0.0,,chop,low,3,1,4H bullish trend | MACD bullish | Bearish order block,
+2026-04-23 15:40:00+00:00,BTC/USDT,BUY,Medium,6,78521.78,78251.95,78926.53,79196.36,0.00825,0.30574462706231487,182.07,chop,low,6,1,4H bullish trend | 1H bullish structure | RSI bullish | MACD bullish | Near resistance zone,
+2026-04-24 02:30:00+00:00,BTC/USDT,WAIT,Medium,5,,,,,0.0,0.0,,chop,low,5,1,4H bullish trend | 1H bullish structure | MACD bearish | Bullish order block,
+2026-04-24 02:30:00+00:00,BTC/USDT,WAIT,Medium,5,,,,,0.0,0.0,,chop,low,5,1,4H bullish trend | 1H bullish structure | MACD bearish | Bullish order block,
+2026-04-24 02:30:00+00:00,BTC/USDT,WAIT,Medium,5,,,,,0.0,0.0,,chop,low,5,1,4H bullish trend | 1H bullish structure | MACD bearish | Bullish order block,
+2026-04-24 02:30:00+00:00,BTC/USDT,WAIT,Medium,5,,,,,0.0,0.0,,chop,low,5,1,4H bullish trend | 1H bullish structure | MACD bearish | Bullish order block,
+2026-04-24 02:30:00+00:00,BTC/USDT,WAIT,Medium,5,,,,,0.0,0.0,,chop,low,5,1,4H bullish trend | 1H bullish structure | MACD bearish | Bullish order block,
+2026-04-24 02:30:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,4.0,2.2,4H bullish trend | 1H bullish structure | MACD bearish | Bearish order block,
+2026-04-24 02:30:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,4.0,2.2,4H bullish trend | 1H bullish structure | MACD bearish | Bearish order block,
+2026-04-24 02:30:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,4.0,2.2,4H bullish trend | 1H bullish structure | MACD bearish | Bearish order block,
+2026-04-24 02:45:00+00:00,BTC/USDT,BUY,High,7,78371.5,78176.11,78723.2,78996.75,0.004409291144317221,0.22566695628846895,117.23,chop,low,7.2,1.2,4H bullish trend | 1H bullish structure | RSI bullish | MACD bullish | Near resistance zone | Bullish order block,
+2026-04-24 02:45:00+00:00,BTC/USDT,BUY,High,7,78371.5,78176.11,78723.2,78996.75,0.004409291144317221,0.22566695628846895,117.23,chop,low,7.2,1.2,4H bullish trend | 1H bullish structure | RSI bullish | MACD bullish | Near resistance zone | Bullish order block,
+2026-04-24 02:45:00+00:00,BTC/USDT,BUY,High,7,78371.5,78176.11,78723.2,78996.75,0.004409291144317221,0.22566695628846895,117.23,chop,low,7.2,1.2,4H bullish trend | 1H bullish structure | RSI bullish | MACD bullish | Near resistance zone | Bullish order block,
+2026-04-24 02:45:00+00:00,BTC/USDT,BUY,High,7,78371.5,78176.11,78723.2,78996.75,0.004409291144317221,0.22566695628846895,117.23,chop,low,7.2,1.2,4H bullish trend | 1H bullish structure | RSI bullish | MACD bullish | Near resistance zone | Bullish order block,
+2026-04-24 02:45:00+00:00,BTC/USDT,BUY,High,7,78371.5,78176.11,78723.2,78996.75,0.004409291144317221,0.22566695628846895,117.23,chop,low,7.2,1.2,4H bullish trend | 1H bullish structure | RSI bullish | MACD bullish | Near resistance zone | Bullish order block,
+2026-04-24 02:45:00+00:00,BTC/USDT,BUY,High,7,78371.5,78176.11,78723.2,78996.75,0.004409291144317221,0.22566695628846895,117.23,chop,low,7.2,1.2,4H bullish trend | 1H bullish structure | RSI bullish | MACD bullish | Near resistance zone | Bullish order block,
+2026-04-24 02:45:00+00:00,BTC/USDT,BUY,High,7,78371.5,78176.11,78723.2,78996.75,0.004409291144317221,0.22566695628846895,117.23,chop,low,7.2,1.2,4H bullish trend | 1H bullish structure | RSI bullish | MACD bullish | Near resistance zone | Bullish order block,
+2026-04-24 02:50:00+00:00,BTC/USDT,WAIT,Medium,5,,,,,0.0,0.0,,chop,low,5.2,1.0,4H bullish trend | 1H bullish structure | MACD bearish | Bullish order block,
+2026-04-24 02:50:00+00:00,BTC/USDT,WAIT,Medium,5,,,,,0.0,0.0,,chop,low,5.2,1.0,4H bullish trend | 1H bullish structure | MACD bearish | Bullish order block,
+2026-04-24 02:50:00+00:00,BTC/USDT,WAIT,Medium,5,,,,,0.0,0.0,,chop,low,5.2,1.0,4H bullish trend | 1H bullish structure | MACD bearish | Bullish order block,
+2026-04-24 02:50:00+00:00,BTC/USDT,WAIT,Medium,5,,,,,0.0,0.0,,chop,low,5.2,1.0,4H bullish trend | 1H bullish structure | MACD bearish | Bullish order block,
+2026-04-24 03:40:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,3.2,4.0,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Near support zone | Bearish order block,weak_trend_adx_filter
+2026-04-24 03:40:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,3.2,4.0,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Near support zone | Bearish order block,weak_trend_adx_filter
+2026-04-24 03:40:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,3.2,4.0,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Near support zone | Bearish order block,weak_trend_adx_filter
+2026-04-24 03:40:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,3.2,4.0,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Near support zone | Bearish order block,weak_trend_adx_filter
+2026-04-24 03:40:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,3.2,4.0,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Near support zone | Bearish order block,weak_trend_adx_filter
+2026-04-24 03:40:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,3.2,4.0,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Near support zone | Bearish order block,weak_trend_adx_filter
+2026-04-24 03:40:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,3.2,4.0,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Near support zone | Bearish order block,weak_trend_adx_filter
+2026-04-24 03:40:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,3.2,4.0,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Near support zone | Bearish order block,weak_trend_adx_filter
+2026-04-24 03:40:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,3.2,4.0,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Near support zone | Bearish order block,weak_trend_adx_filter
+2026-04-24 03:40:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,3.2,4.0,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Near support zone | Bearish order block,weak_trend_adx_filter
+2026-04-24 03:40:00+00:00,BTC/USDT,WAIT,Low,4,,,,,0.0,0.0,,chop,low,3.2,4.0,4H bullish trend | RSI bearish | MACD bearish | 15M breakout down | Near support zone | Bearish order block,weak_trend_adx_filter
