@@ -4,6 +4,7 @@ import math
 import os
 import socket
 import statistics
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -38,13 +39,18 @@ try:
 except ImportError:
     MongoClient = None
 
+try:
+    import websocket  # optional websocket-client package
+except ImportError:
+    websocket = None
+
 
 # ============================================================
 # CONFIG
 # ============================================================
 SYMBOL = "BTC/USDT"
-EXCHANGE_NAME = os.getenv("EXCHANGE_NAME", "delta").lower()
-FALLBACK_EXCHANGES = os.getenv("FALLBACK_EXCHANGES", "delta,kucoin,bybit,binance")
+EXCHANGE_NAME = os.getenv("EXCHANGE_NAME", "binance").lower()
+FALLBACK_EXCHANGES = os.getenv("FALLBACK_EXCHANGES", "binance,bybit")
 POLL_SECONDS = 60
 DEFAULT_LIMIT = 1200
 
@@ -100,11 +106,13 @@ BACKTEST_TIMEFRAME = os.getenv("BACKTEST_TIMEFRAME", "5m")
 # Runtime
 PAPER_MODE = True
 USE_CCXT = os.getenv("USE_CCXT", "0") == "1"
-BINANCE_PUBLIC_API = "https://api.binance.com/api/v3/klines"
+BINANCE_PUBLIC_API = "https://fapi.binance.com/fapi/v1/klines"
 BYBIT_PUBLIC_API = "https://api.bybit.com/v5/market/kline"
-KUCOIN_PUBLIC_API = "https://api.kucoin.com/api/v1/market/candles"
-DELTA_GLOBAL_PUBLIC_API = "https://api.delta.exchange/v2/history/candles"
-DELTA_INDIA_PUBLIC_API = "https://api.india.delta.exchange/v2/history/candles"
+BINANCE_MARKET_WS_URL = os.getenv(
+    "BINANCE_MARKET_WS_URL",
+    "wss://fstream.binance.com/stream?streams=btcusdt@trade/btcusdt@kline_1m/btcusdt@kline_5m/btcusdt@kline_15m/btcusdt@kline_1h/btcusdt@bookTicker/btcusdt@depth",
+)
+REALTIME_PRICE_SOURCE = os.getenv("REALTIME_PRICE_SOURCE", "binance_ws").lower()
 RECONNECT_EVERY_LOOPS = 30
 LOG_DIR = Path("logs")
 SIGNAL_LOG_PATH = LOG_DIR / "signals.csv"
@@ -124,6 +132,7 @@ MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "trading_bot")
 MONGO_ENABLED = os.getenv("MONGO_ENABLED", "1") == "1"
 MONGO_RETRY_SECONDS = int(os.getenv("MONGO_RETRY_SECONDS", "60"))
 MONGO_VERBOSE = os.getenv("MONGO_VERBOSE", "0") == "1"
+MONGO_SPOOL_PATH = Path(os.getenv("MONGO_SPOOL_PATH", str(LOG_DIR / "mongo_spool.jsonl")))
 RUN_TYPE = "backtest" if RUN_BACKTEST else ("paper" if PAPER_MODE else "live")
 RUN_ID = os.getenv("RUN_ID", f"{RUN_TYPE}-{pd.Timestamp.now(tz='UTC').strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}")
 
@@ -206,9 +215,10 @@ def send_telegram(message: str) -> None:
         print(f"[Telegram] Error: {exc}")
 
 
-def format_signal_message(signal: Signal, symbol: str) -> str:
+def format_signal_message(signal: Signal, symbol: str, current_price: Optional[float] = None) -> str:
+    price_line = f"Current price: {current_price}\n" if current_price is not None else ""
     if signal.action == "WAIT":
-        msg = f"WAIT {symbol}\n{signal.reason}"
+        msg = f"WAIT {symbol}\n{price_line}{signal.reason}"
         if signal.rejected_reason:
             msg += f"\nFiltered: {signal.rejected_reason}"
         return msg
@@ -216,6 +226,7 @@ def format_signal_message(signal: Signal, symbol: str) -> str:
     return (
         f"{signal.action} {symbol}\n"
         f"Confidence: {signal.confidence} (score {signal.score})\n"
+        f"{price_line}"
         f"Entry: {signal.entry}\n"
         f"SL: {signal.stop_loss}\n"
         f"TP1: {signal.tp1}\n"
@@ -243,6 +254,15 @@ def to_plain_value(value: Any) -> Any:
     return value
 
 
+def summarize_error(exc: Exception) -> str:
+    text = str(exc).replace("\n", " ")
+    if "SSL handshake failed" in text:
+        return "SSL handshake failed while connecting to MongoDB Atlas"
+    if "timed out" in text.lower() or "timeout" in text.lower():
+        return "MongoDB connection timed out"
+    return text[:220]
+
+
 def signal_to_document(signal: Signal, context: Dict[str, object]) -> Dict[str, Any]:
     return {
         "symbol": SYMBOL,
@@ -252,6 +272,9 @@ def signal_to_document(signal: Signal, context: Dict[str, object]) -> Dict[str, 
         "run_type": RUN_TYPE,
         "run_id": RUN_ID,
         "timestamp": to_plain_value(context.get("timestamp")),
+        "current_price": context.get("current_price"),
+        "current_price_source": context.get("current_price_source"),
+        "candle_close_price": context.get("candle_close_price"),
         "action": signal.action,
         "confidence": signal.confidence,
         "score": signal.score,
@@ -266,6 +289,7 @@ def signal_to_document(signal: Signal, context: Dict[str, object]) -> Dict[str, 
         "rejected_reason": signal.rejected_reason,
         "context": to_plain_value(context),
         "features": to_plain_value(context.get("features", {})),
+        "live_market": to_plain_value(context.get("live_market", {})),
         "ml_prediction": to_plain_value(context.get("ml_prediction", {})),
         "created_at": pd.Timestamp.now(tz="UTC").isoformat(),
     }
@@ -324,21 +348,69 @@ class MongoTradeStore:
             self.db = self.client[MONGO_DB_NAME]
             self.enabled = True
             print(f"[MongoDB] Connected db={MONGO_DB_NAME}")
+            self.flush_spool()
             return True
         except Exception as exc:
-            print(f"[MongoDB] Connect failed, will retry: {exc}")
+            print(f"[MongoDB] Connect failed, will retry: {summarize_error(exc)}")
             self.enabled = False
             return False
 
     def insert(self, collection: str, document: Dict[str, Any]) -> None:
         if not self.connect():
+            self.spool(collection, document)
             return
         try:
             self.db[collection].insert_one(to_plain_value(document))
             if MONGO_VERBOSE:
                 print(f"[MongoDB] Inserted {collection}")
         except Exception as exc:
-            print(f"[MongoDB] Insert failed for {collection}: {exc}")
+            print(f"[MongoDB] Insert failed for {collection}: {summarize_error(exc)}")
+            self.spool(collection, document)
+
+    def spool(self, collection: str, document: Dict[str, Any]) -> None:
+        try:
+            ensure_logs_dir()
+            payload = {
+                "collection": collection,
+                "document": to_plain_value(document),
+                "spooled_at": pd.Timestamp.now(tz="UTC").isoformat(),
+            }
+            with MONGO_SPOOL_PATH.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(payload, default=str) + "\n")
+            if MONGO_VERBOSE:
+                print(f"[MongoDB] Spooled {collection} -> {MONGO_SPOOL_PATH}")
+        except Exception as exc:
+            print(f"[MongoDB] Spool failed: {summarize_error(exc)}")
+
+    def flush_spool(self) -> None:
+        if self.db is None or not MONGO_SPOOL_PATH.exists():
+            return
+        remaining = []
+        flushed = 0
+        try:
+            with MONGO_SPOOL_PATH.open("r", encoding="utf-8") as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    payload = json.loads(line)
+                    collection = payload.get("collection")
+                    document = payload.get("document")
+                    if not collection or not document:
+                        continue
+                    try:
+                        self.db[collection].insert_one(document)
+                        flushed += 1
+                    except Exception:
+                        remaining.append(line)
+            if remaining:
+                with MONGO_SPOOL_PATH.open("w", encoding="utf-8") as f:
+                    f.writelines(remaining)
+            else:
+                MONGO_SPOOL_PATH.unlink()
+            if flushed:
+                print(f"[MongoDB] Flushed {flushed} spooled writes")
+        except Exception as exc:
+            print(f"[MongoDB] Spool flush failed: {summarize_error(exc)}")
 
     def save_signal(self, signal: Signal, context: Dict[str, object]) -> None:
         self.insert("signals", signal_to_document(signal, context))
@@ -348,6 +420,150 @@ class MongoTradeStore:
 
 
 mongo_store = MongoTradeStore()
+
+
+# ============================================================
+# REAL-TIME PRICE STREAM
+# ============================================================
+class BinanceMarketStream:
+    def __init__(self, url: str) -> None:
+        self.url = url
+        self.latest_price: Optional[float] = None
+        self.latest_event_time: Optional[pd.Timestamp] = None
+        self.latest_trade: Dict[str, Any] = {}
+        self.klines: Dict[str, Dict[str, Any]] = {}
+        self.order_book: Dict[str, Any] = {}
+        self.depth_update: Dict[str, Any] = {}
+        self.connected = False
+        self.started = False
+        self.lock = threading.Lock()
+
+    def start(self) -> None:
+        if self.started:
+            return
+        if websocket is None:
+            print("[Binance WS] Disabled: websocket-client is not installed")
+            return
+        self.started = True
+        thread = threading.Thread(target=self._run_forever, daemon=True)
+        thread.start()
+
+    def get_price(self) -> Optional[float]:
+        with self.lock:
+            return self.latest_price
+
+    def get_snapshot(self) -> Dict[str, Any]:
+        with self.lock:
+            return {
+                "trade": dict(self.latest_trade),
+                "klines": {tf: dict(values) for tf, values in self.klines.items()},
+                "order_book": dict(self.order_book),
+                "depth_update": dict(self.depth_update),
+            }
+
+    def _run_forever(self) -> None:
+        while True:
+            try:
+                app = websocket.WebSocketApp(
+                    self.url,
+                    on_open=self._on_open,
+                    on_message=self._on_message,
+                    on_error=self._on_error,
+                    on_close=self._on_close,
+                )
+                app.run_forever(ping_interval=20, ping_timeout=10)
+            except Exception as exc:
+                print(f"[Binance WS] Error: {exc}")
+            time.sleep(5)
+
+    def _on_open(self, _ws) -> None:
+        self.connected = True
+        print("[Binance WS] Connected market stream")
+
+    def _on_close(self, _ws, _status_code, _message) -> None:
+        self.connected = False
+        print("[Binance WS] Disconnected")
+
+    def _on_error(self, _ws, error) -> None:
+        self.connected = False
+        print(f"[Binance WS] Error: {error}")
+
+    def _on_message(self, _ws, message: str) -> None:
+        try:
+            payload = json.loads(message)
+            data = payload.get("data", payload)
+            event_type = data.get("e")
+            if event_type == "trade":
+                self._handle_trade(data)
+            elif event_type == "kline":
+                self._handle_kline(data)
+            elif event_type == "bookTicker" or {"b", "B", "a", "A"}.issubset(data.keys()):
+                self._handle_book_ticker(data)
+            elif event_type == "depthUpdate":
+                self._handle_depth(data)
+        except Exception as exc:
+            print(f"[Binance WS] Bad message: {exc}")
+
+    def _handle_trade(self, payload: Dict[str, Any]) -> None:
+        price = float(payload.get("p"))
+        quantity = float(payload.get("q", 0.0) or 0.0)
+        event_ms = payload.get("T") or payload.get("E")
+        event_time = pd.to_datetime(event_ms, unit="ms", utc=True) if event_ms else pd.Timestamp.now(tz="UTC")
+        with self.lock:
+            self.latest_price = round(price, 2)
+            self.latest_event_time = event_time
+            self.latest_trade = {
+                "price": round(price, 2),
+                "quantity": quantity,
+                "trade_time": event_time,
+            }
+
+    def _handle_kline(self, payload: Dict[str, Any]) -> None:
+        kline = payload.get("k", {})
+        interval = kline.get("i")
+        if not interval:
+            return
+        close_price = float(kline.get("c"))
+        kline_doc = {
+            "open_time": pd.to_datetime(kline.get("t"), unit="ms", utc=True),
+            "close_time": pd.to_datetime(kline.get("T"), unit="ms", utc=True),
+            "open": float(kline.get("o")),
+            "high": float(kline.get("h")),
+            "low": float(kline.get("l")),
+            "close": close_price,
+            "volume": float(kline.get("v")),
+            "is_closed": bool(kline.get("x")),
+        }
+        with self.lock:
+            self.klines[interval] = kline_doc
+            self.latest_price = round(close_price, 2)
+            self.latest_event_time = kline_doc["close_time"]
+
+    def _handle_depth(self, payload: Dict[str, Any]) -> None:
+        bids = payload.get("b", [])
+        asks = payload.get("a", [])
+        event_ms = payload.get("E")
+        event_time = pd.to_datetime(event_ms, unit="ms", utc=True) if event_ms else pd.Timestamp.now(tz="UTC")
+        with self.lock:
+            self.depth_update = {
+                "event_time": event_time,
+                "bids": [[float(price), float(qty)] for price, qty in bids[:10]],
+                "asks": [[float(price), float(qty)] for price, qty in asks[:10]],
+            }
+
+    def _handle_book_ticker(self, payload: Dict[str, Any]) -> None:
+        event_ms = payload.get("E") or payload.get("T")
+        event_time = pd.to_datetime(event_ms, unit="ms", utc=True) if event_ms else pd.Timestamp.now(tz="UTC")
+        with self.lock:
+            self.order_book = {
+                "event_time": event_time,
+                "best_bid": float(payload.get("b")),
+                "best_bid_qty": float(payload.get("B")),
+                "best_ask": float(payload.get("a")),
+                "best_ask_qty": float(payload.get("A")),
+            }
+
+binance_market_stream = BinanceMarketStream(BINANCE_MARKET_WS_URL)
 
 
 # ============================================================
@@ -371,6 +587,9 @@ def log_signal(signal: Signal, context: Dict[str, object]) -> None:
     row = {
         "timestamp": context.get("timestamp"),
         "symbol": SYMBOL,
+        "current_price": context.get("current_price"),
+        "current_price_source": context.get("current_price_source"),
+        "candle_close_price": context.get("candle_close_price"),
         "action": signal.action,
         "confidence": signal.confidence,
         "score": signal.score,
@@ -420,12 +639,10 @@ def normalize_symbol_for_public_api(symbol: str) -> str:
     return symbol.replace("/", "").upper()
 
 
-def normalize_symbol_for_kucoin(symbol: str) -> str:
-    return symbol.replace("/", "-").upper()
-
-
-def normalize_symbol_for_delta(symbol: str) -> str:
-    return symbol.replace("/", "").upper()
+def resolve_current_price(fallback_price: Optional[float]) -> Optional[float]:
+    if not RUN_BACKTEST and REALTIME_PRICE_SOURCE == "binance_ws":
+        return binance_market_stream.get_price() or fallback_price
+    return fallback_price
 
 
 def timeframe_to_bybit_interval(timeframe: str) -> str:
@@ -446,46 +663,6 @@ def timeframe_to_bybit_interval(timeframe: str) -> str:
     }
     if timeframe not in mapping:
         raise ValueError(f"Unsupported timeframe for Bybit: {timeframe}")
-    return mapping[timeframe]
-
-
-def timeframe_to_kucoin_interval(timeframe: str) -> str:
-    mapping = {
-        "1m": "1min",
-        "3m": "3min",
-        "5m": "5min",
-        "15m": "15min",
-        "30m": "30min",
-        "1h": "1hour",
-        "2h": "2hour",
-        "4h": "4hour",
-        "6h": "6hour",
-        "8h": "8hour",
-        "12h": "12hour",
-        "1d": "1day",
-        "1w": "1week",
-    }
-    if timeframe not in mapping:
-        raise ValueError(f"Unsupported timeframe for KuCoin: {timeframe}")
-    return mapping[timeframe]
-
-
-def timeframe_to_delta_resolution(timeframe: str) -> str:
-    mapping = {
-        "1m": "1m",
-        "3m": "3m",
-        "5m": "5m",
-        "15m": "15m",
-        "30m": "30m",
-        "1h": "1h",
-        "2h": "2h",
-        "4h": "4h",
-        "6h": "6h",
-        "1d": "1d",
-        "1w": "1w",
-    }
-    if timeframe not in mapping:
-        raise ValueError(f"Unsupported timeframe for Delta: {timeframe}")
     return mapping[timeframe]
 
 
@@ -687,155 +864,17 @@ class BybitPublicClient:
         raise RuntimeError(f"Network error after retries: {last_exc}")
 
 
-class KucoinPublicClient:
-    def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = DEFAULT_LIMIT) -> List[List[float]]:
-        params = {
-            "symbol": normalize_symbol_for_kucoin(symbol),
-            "type": timeframe_to_kucoin_interval(timeframe),
-        }
-        url = f"{KUCOIN_PUBLIC_API}?{urllib.parse.urlencode(params)}"
-
-        last_exc = None
-        for attempt in range(3):
-            try:
-                if requests and PROXY:
-                    proxies = {"http": PROXY, "https": PROXY}
-                    resp = requests.get(url, proxies=proxies, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
-                    resp.raise_for_status()
-                    payload = resp.json()
-                else:
-                    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
-                    with urllib.request.urlopen(req, timeout=15) as response:
-                        payload = json.loads(response.read().decode("utf-8"))
-
-                if payload.get("code") != "200000":
-                    raise RuntimeError(f"KuCoin API error {payload.get('code')}: {payload.get('msg')}")
-
-                raw_rows = payload.get("data", [])
-                if not raw_rows:
-                    raise RuntimeError("Unexpected KuCoin response format")
-
-                rows = []
-                for item in raw_rows[:limit]:
-                    rows.append([
-                        int(item[0]) * 1000,
-                        float(item[1]),
-                        float(item[3]),
-                        float(item[4]),
-                        float(item[2]),
-                        float(item[5]),
-                    ])
-                rows.sort(key=lambda x: x[0])
-                return rows
-
-            except urllib.error.HTTPError as exc:
-                body = exc.read().decode("utf-8", errors="ignore")
-                raise RuntimeError(f"KuCoin HTTP error {exc.code}: {body}") from exc
-            except urllib.error.URLError as exc:
-                last_exc = exc
-                if isinstance(exc.reason, socket.gaierror):
-                    raise RuntimeError("DNS resolution failed for KuCoin. Use PROXY/VPN or switch network.") from exc
-                time.sleep(2 ** attempt)
-            except Exception as exc:
-                last_exc = exc
-                time.sleep(2 ** attempt)
-
-        raise RuntimeError(f"Network error after retries: {last_exc}")
-
-
-class DeltaPublicClient:
-    def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = DEFAULT_LIMIT) -> List[List[float]]:
-        tf_seconds = timeframe_to_seconds(timeframe)
-        end_ts = int(time.time())
-        start_ts = end_ts - (limit + 10) * tf_seconds
-        params = {
-            "resolution": timeframe_to_delta_resolution(timeframe),
-            "symbol": normalize_symbol_for_delta(symbol),
-            "start": start_ts,
-            "end": end_ts,
-        }
-
-        urls = [
-            f"{DELTA_INDIA_PUBLIC_API}?{urllib.parse.urlencode(params)}",
-            f"{DELTA_GLOBAL_PUBLIC_API}?{urllib.parse.urlencode(params)}",
-        ]
-
-        last_exc = None
-        for url in urls:
-            for attempt in range(2):
-                try:
-                    if requests and PROXY:
-                        proxies = {"http": PROXY, "https": PROXY}
-                        resp = requests.get(url, proxies=proxies, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
-                        resp.raise_for_status()
-                        payload = resp.json()
-                    else:
-                        req = urllib.request.Request(
-                            url,
-                            headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
-                        )
-                        with urllib.request.urlopen(req, timeout=15) as response:
-                            payload = json.loads(response.read().decode("utf-8"))
-
-                    raw_rows = payload.get("result", payload.get("data", []))
-                    if not isinstance(raw_rows, list) or not raw_rows:
-                        raise RuntimeError("Unexpected Delta response format")
-
-                    rows: List[List[float]] = []
-                    for item in raw_rows[:limit]:
-                        if isinstance(item, dict):
-                            ts = item.get("time") or item.get("timestamp") or item.get("t")
-                            o = item.get("open") or item.get("o")
-                            h = item.get("high") or item.get("h")
-                            l = item.get("low") or item.get("l")
-                            c = item.get("close") or item.get("c")
-                            v = item.get("volume") or item.get("v") or 0
-                            if ts is None or o is None or h is None or l is None or c is None:
-                                continue
-                            ts_ms = int(float(ts) * 1000) if int(float(ts)) < 10**11 else int(float(ts))
-                            rows.append([ts_ms, float(o), float(h), float(l), float(c), float(v)])
-                        elif isinstance(item, list) and len(item) >= 6:
-                            ts = int(float(item[0]))
-                            ts_ms = ts * 1000 if ts < 10**11 else ts
-                            rows.append([ts_ms, float(item[1]), float(item[2]), float(item[3]), float(item[4]), float(item[5])])
-
-                    if not rows:
-                        raise RuntimeError("Delta returned no parseable candles")
-                    rows.sort(key=lambda x: x[0])
-                    return rows[-limit:]
-
-                except urllib.error.HTTPError as exc:
-                    body = exc.read().decode("utf-8", errors="ignore")
-                    last_exc = RuntimeError(f"Delta HTTP error {exc.code}: {body}")
-                    time.sleep(2 ** attempt)
-                except urllib.error.URLError as exc:
-                    if isinstance(exc.reason, socket.gaierror):
-                        last_exc = RuntimeError("DNS resolution failed for Delta. Use PROXY/VPN or switch network.")
-                    else:
-                        last_exc = exc
-                    time.sleep(2 ** attempt)
-                except Exception as exc:
-                    last_exc = exc
-                    time.sleep(2 ** attempt)
-
-        raise RuntimeError(f"Network error after retries: {last_exc}")
-
-
 def get_public_client(name: str):
     exchange_name = name.lower()
     if exchange_name == "binance":
         return BinancePublicClient()
     if exchange_name == "bybit":
         return BybitPublicClient()
-    if exchange_name == "kucoin":
-        return KucoinPublicClient()
-    if exchange_name == "delta":
-        return DeltaPublicClient()
     raise ValueError(f"Unsupported exchange for public REST fallback: {name}")
 
 
 def get_exchange_fallback_order(primary: str) -> List[str]:
-    supported = {"delta", "kucoin", "bybit", "binance"}
+    supported = {"bybit", "binance"}
     parsed = [x.strip().lower() for x in FALLBACK_EXCHANGES.split(",") if x.strip()]
     ordered = [x for x in parsed if x in supported]
     if primary.lower() not in ordered:
@@ -853,8 +892,8 @@ def get_exchange_fallback_order(primary: str) -> List[str]:
 
 def get_exchange(name: str):
     exchange_name = name.lower()
-    if exchange_name not in {"binance", "bybit", "kucoin", "delta"}:
-        raise ValueError(f"Unsupported exchange: {name}. Use 'delta', 'kucoin', 'bybit', or 'binance'.")
+    if exchange_name not in {"binance", "bybit"}:
+        raise ValueError(f"Unsupported exchange: {name}. Use 'binance' or 'bybit'.")
     if USE_CCXT and ccxt is not None:
         proxies = {"http": PROXY, "https": PROXY} if PROXY else {}
         exchange_class = getattr(ccxt, exchange_name, None)
@@ -1878,6 +1917,7 @@ def analyze_smc_scalp(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[
 
     context = {
         "timestamp": ts,
+        "current_price": round(float(last_5m["close"]), 2),
         "regime": f"smc_scalp_{regime}",
         "volatility_state": vol_state,
         "bull_score": bull_score,
@@ -2079,6 +2119,7 @@ def analyze_market(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[Sig
 
     context = {
         "timestamp": ts,
+        "current_price": round(float(last_5m["close"]), 2),
         "regime": regime,
         "volatility_state": vol_state,
         "bull_score": round(bull_score, 2),
@@ -2414,6 +2455,7 @@ def print_signal(signal: Signal, context: Dict[str, object]) -> None:
     print("\n" + "=" * 72)
     print(f"ACTION        : {signal.action}")
     print(f"CONFIDENCE    : {signal.confidence} (score {signal.score})")
+    print(f"CURRENT PRICE : {context.get('current_price')}")
     print(f"ENTRY         : {signal.entry}")
     print(f"STOP LOSS     : {signal.stop_loss}")
     print(f"TP1 / TP2     : {signal.tp1} / {signal.tp2}")
@@ -2426,6 +2468,19 @@ def print_signal(signal: Signal, context: Dict[str, object]) -> None:
     if signal.rejected_reason:
         print(f"FILTERED      : {signal.rejected_reason}")
     print("=" * 72)
+
+
+def enrich_live_context_price(context: Dict[str, object]) -> None:
+    fallback = context.get("current_price")
+    fallback_price = float(fallback) if fallback is not None else None
+    live_snapshot = binance_market_stream.get_snapshot() if not RUN_BACKTEST else {}
+    context["candle_close_price"] = fallback_price
+    context["live_market"] = live_snapshot
+    current_price = resolve_current_price(fallback_price)
+    context["current_price_source"] = (
+        REALTIME_PRICE_SOURCE if current_price is not None and current_price != fallback_price else "candle"
+    )
+    context["current_price"] = current_price
 
 
 # ============================================================
@@ -2551,12 +2606,16 @@ def main() -> None:
     print(f"Strategy mode: {STRATEGY_MODE}")
     print(f"Run type/id: {RUN_TYPE} / {RUN_ID}")
     print(f"MongoDB: {'configured' if mongo_store.configured else 'not configured'} db={MONGO_DB_NAME}")
+    print(f"Realtime price source: {REALTIME_PRICE_SOURCE}")
 
     send_telegram(f"Bot started. Pair={SYMBOL} Paper={PAPER_MODE}")
 
     if RUN_BACKTEST:
         run_backtest(SYMBOL)
         return
+
+    if REALTIME_PRICE_SOURCE == "binance_ws":
+        binance_market_stream.start()
 
     guard = RiskGuard()
     tracker = PaperTradeTracker(guard)
@@ -2575,6 +2634,7 @@ def main() -> None:
 
             guard.tick()
             signal, context = analyze_market(data, guard)
+            enrich_live_context_price(context)
             print_signal(signal, context)
             log_signal(signal, context)
 
@@ -2594,7 +2654,7 @@ def main() -> None:
                 print(f"[Signal Skipped] Already processed entry candle {signal_ts}")
 
             if signal.action in {"BUY", "SELL"} or last_action != "WAIT":
-                send_telegram(format_signal_message(signal, SYMBOL))
+                send_telegram(format_signal_message(signal, SYMBOL, context.get("current_price")))
 
             last_action = signal.action
 
