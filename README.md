@@ -146,3 +146,8 @@ The ML layer filters SMC setups; it does not guarantee profit. Train on both win
 - Default mode is paper trading (`PAPER_MODE = True`).
 - Live execution is still intentionally disabled in `execute_trade()`.
 - Tune thresholds in `main.py` for your symbol and exchange behavior.
+
+
+.\.venv\Scripts\Activate.ps1
+python main.py
+
