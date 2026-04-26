@@ -62,7 +62,7 @@ TREND_EMA_SLOW = 50
 RSI_PERIOD = 14
 ATR_PERIOD = 14
 ADX_PERIOD = 14
-ADX_MIN_TREND = 18.0
+ADX_MIN_TREND = 14.0
 RISK_REWARD_1 = 1.8
 RISK_REWARD_2 = 3.2
 BASE_ATR_MULTIPLIER = 1.2
@@ -70,18 +70,18 @@ CONSOLIDATION_BARS = 8
 CONSOLIDATION_ATR_FACTOR = 0.75
 STRONG_CANDLE_BODY_RATIO = 0.65
 STRONG_CANDLE_ATR_FACTOR = 1.8
-STRONG_CANDLE_COOLDOWN_BARS = 3
+STRONG_CANDLE_COOLDOWN_BARS = 1
 VOLUME_SPIKE_MULTIPLIER = 1.5
 ORDER_BLOCK_LOOKBACK = 30
-MIN_CONFIRMATION_BUCKETS = 3
+MIN_CONFIRMATION_BUCKETS = 2
 SMC_SWEEP_LOOKBACK = 12
 SMC_STRUCTURE_LOOKBACK = 10
 SMC_SWEEP_VALID_BARS = 4
-SMC_MIN_SCORE = 7
+SMC_MIN_SCORE = 5
 SCALP_RISK_REWARD_1 = 1.05
 SCALP_RISK_REWARD_2 = 1.85
-SCALP_MAX_ATR_PCT = 1.35
-SCALP_MIN_ATR_PCT = 0.08
+SCALP_MAX_ATR_PCT = 2.0
+SCALP_MIN_ATR_PCT = 0.05
 
 # Risk controls
 ACCOUNT_EQUITY = 10_000.0
@@ -1381,6 +1381,8 @@ def smc_scalp_levels(
         sl = min(sweep_low, ob_low) - safe_atr * 0.18
         min_sl = entry - max(safe_atr * 1.15, entry * 0.001)
         sl = min(sl, min_sl)
+        if sl >= entry:
+            sl = entry - max(safe_atr * 1.0, entry * 0.001)
         risk_distance = max(entry - sl, entry * 0.0008)
         tp1 = entry + risk_distance * SCALP_RISK_REWARD_1
         tp2 = entry + risk_distance * SCALP_RISK_REWARD_2
@@ -1390,6 +1392,8 @@ def smc_scalp_levels(
         sl = max(sweep_high, ob_high) + safe_atr * 0.18
         min_sl = entry + max(safe_atr * 1.15, entry * 0.001)
         sl = max(sl, min_sl)
+        if sl <= entry:
+            sl = entry + max(safe_atr * 1.0, entry * 0.001)
         risk_distance = max(sl - entry, entry * 0.0008)
         tp1 = entry - risk_distance * SCALP_RISK_REWARD_1
         tp2 = entry - risk_distance * SCALP_RISK_REWARD_2
@@ -1666,6 +1670,34 @@ class RiskGuard:
         return self.pause_bars_left > 0
 
 
+class StrategyStats:
+    def __init__(self) -> None:
+        self.by_regime: Dict[str, List[float]] = {"trend": [], "chop": []}
+
+    def normalize_regime(self, regime: str) -> str:
+        if "trend" in regime:
+            return "trend"
+        return "chop"
+
+    def update(self, trade: TradeResult, regime: str) -> None:
+        key = self.normalize_regime(regime)
+        self.by_regime[key].append(1.0 if trade.result == "WIN" else 0.0)
+
+    def win_rate(self, regime: str) -> Optional[float]:
+        vals = self.by_regime.get(self.normalize_regime(regime), [])
+        return round(sum(vals) / len(vals), 3) if len(vals) >= 10 else None
+
+    def summary(self) -> str:
+        parts = []
+        for regime, vals in self.by_regime.items():
+            if len(vals) >= 10:
+                wr = round(sum(vals) / len(vals) * 100, 1)
+                parts.append(f"{regime}: {wr}% ({len(vals)} trades)")
+            else:
+                parts.append(f"{regime}: insufficient data ({len(vals)} trades)")
+        return " | ".join(parts)
+
+
 def volatility_state(last_row: pd.Series) -> str:
     atr_pct = float(last_row.get("atr_pct", 0.0) or 0.0)
     if atr_pct >= 1.2:
@@ -1753,6 +1785,12 @@ def build_trade_levels(
     atr_mult = dynamic_atr_multiplier(regime, vol_state)
     atr_stop = max(safe_atr * atr_mult, entry * 0.0015)
     sl = structure_stop(df_5m, side, entry, atr_stop)
+    if side == "BUY" and sl >= entry:
+        print(f"[Warning] SL {sl} >= entry {entry} for BUY, correcting")
+        sl = entry - max(safe_atr * 1.0, entry * 0.001)
+    elif side == "SELL" and sl <= entry:
+        print(f"[Warning] SL {sl} <= entry {entry} for SELL, correcting")
+        sl = entry + max(safe_atr * 1.0, entry * 0.001)
     risk_distance = max(abs(entry - sl), entry * 0.0012)
 
     if side in {"BUY", "SELL"}:
@@ -1879,27 +1917,31 @@ def analyze_smc_scalp(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[
         rejected.append("scalp_volatility_too_low")
     if atr_pct > SCALP_MAX_ATR_PCT:
         rejected.append("scalp_volatility_too_high")
+    if ts.hour in {1, 2, 3, 4}:
+        rejected.append("low_liquidity_hours")
     if cooldown_filter(df_5m):
         rejected.append("cooldown_after_strong_candle")
     if news_risk_active(ts):
         rejected.append("high_impact_news_window")
     if guard.trading_paused():
         rejected.append("risk_guard_pause_active")
+    current_drawdown = safe_div(guard.start_equity - guard.equity, guard.start_equity)
+    if current_drawdown > MAX_DRAWDOWN_PCT * 0.85:
+        rejected.append("equity_protection_active")
 
+    min_score_required = 5 if regime == "trend" else 7
     side = "WAIT"
     score = max(bull_score, bear_score)
     if (
-        bull_score >= SMC_MIN_SCORE
+        bull_score >= min_score_required
         and bull_score >= bear_score + 2
         and recent_liquidity_sweep(df_5m, "bullish")
-        and mss == "bullish"
     ):
         side = "BUY"
     elif (
-        bear_score >= SMC_MIN_SCORE
+        bear_score >= min_score_required
         and bear_score >= bull_score + 2
         and recent_liquidity_sweep(df_5m, "bearish")
-        and mss == "bearish"
     ):
         side = "SELL"
 
@@ -2096,7 +2138,7 @@ def analyze_market(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[Sig
     if cooldown_filter(df_5m):
         rejected.append("cooldown_after_strong_candle")
 
-    if breakout_15m != "none" and not consolidation_before_breakout(df_15m):
+    if regime == "chop" and breakout_15m != "none" and not consolidation_before_breakout(df_15m):
         rejected.append("breakout_without_consolidation")
 
     if news_risk_active(ts):
@@ -2367,6 +2409,7 @@ def run_backtest(symbol: str, limit: int = BACKTEST_LIMIT) -> None:
     }
 
     guard = RiskGuard()
+    stats = StrategyStats()
     tracker = PaperTradeTracker(guard)
     trades: List[TradeResult] = []
 
@@ -2441,11 +2484,13 @@ def run_backtest(symbol: str, limit: int = BACKTEST_LIMIT) -> None:
         if closed:
             trades.append(closed)
             log_trade(closed, path=BACKTEST_LOG_PATH)
+            stats.update(closed, str(context.get("regime", "chop")))
 
     metrics = compute_backtest_metrics(trades, ACCOUNT_EQUITY)
     print("Backtest metrics:")
     for k, v in metrics.items():
         print(f"  {k}: {v}")
+    print(f"Win rate by regime: {stats.summary()}")
 
 
 # ============================================================
@@ -2618,6 +2663,7 @@ def main() -> None:
         binance_market_stream.start()
 
     guard = RiskGuard()
+    stats = StrategyStats()
     tracker = PaperTradeTracker(guard)
     last_action = None
     last_entry_timestamp: Optional[pd.Timestamp] = None
@@ -2641,8 +2687,14 @@ def main() -> None:
             closed = tracker.update(data["5m"])
             if closed:
                 log_trade(closed)
+                regime_now = str(context.get("regime", "chop"))
+                stats.update(closed, regime_now)
                 print(f"[Paper Trade Closed] {closed.result} pnl={closed.pnl} r={closed.r_multiple}")
-                send_telegram(f"Paper trade closed: {closed.result} pnl={closed.pnl} r={closed.r_multiple}")
+                print(f"[Stats] {stats.summary()}")
+                send_telegram(
+                    f"Paper trade closed: {closed.result} pnl={closed.pnl} r={closed.r_multiple}\n"
+                    f"Stats: {stats.summary()}"
+                )
 
             signal_ts = pd.Timestamp(context.get("timestamp", data["5m"].iloc[-1]["timestamp"]))
             is_new_entry_candle = last_entry_timestamp is None or signal_ts > last_entry_timestamp
