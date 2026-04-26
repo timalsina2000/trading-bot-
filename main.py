@@ -122,6 +122,8 @@ MODEL_VERSION = os.getenv("MODEL_VERSION", ML_MODEL_PATH.stem if ML_ENABLED else
 MONGO_URI = os.getenv("MONGO_URI") or None
 MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "trading_bot")
 MONGO_ENABLED = os.getenv("MONGO_ENABLED", "1") == "1"
+MONGO_RETRY_SECONDS = int(os.getenv("MONGO_RETRY_SECONDS", "60"))
+MONGO_VERBOSE = os.getenv("MONGO_VERBOSE", "0") == "1"
 RUN_TYPE = "backtest" if RUN_BACKTEST else ("paper" if PAPER_MODE else "live")
 RUN_ID = os.getenv("RUN_ID", f"{RUN_TYPE}-{pd.Timestamp.now(tz='UTC').strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}")
 
@@ -304,23 +306,27 @@ class MongoTradeStore:
         self.client = None
         self.db = None
         self.connect_attempted = False
+        self.last_connect_attempt = 0.0
 
     def connect(self) -> bool:
         if not self.configured:
             return False
         if self.db is not None:
             return True
-        if self.connect_attempted:
+        now = time.time()
+        if self.connect_attempted and now - self.last_connect_attempt < MONGO_RETRY_SECONDS:
             return False
         self.connect_attempted = True
+        self.last_connect_attempt = now
         try:
             self.client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=3000)
             self.client.admin.command("ping")
             self.db = self.client[MONGO_DB_NAME]
             self.enabled = True
+            print(f"[MongoDB] Connected db={MONGO_DB_NAME}")
             return True
         except Exception as exc:
-            print(f"[MongoDB] Disabled: {exc}")
+            print(f"[MongoDB] Connect failed, will retry: {exc}")
             self.enabled = False
             return False
 
@@ -329,6 +335,8 @@ class MongoTradeStore:
             return
         try:
             self.db[collection].insert_one(to_plain_value(document))
+            if MONGO_VERBOSE:
+                print(f"[MongoDB] Inserted {collection}")
         except Exception as exc:
             print(f"[MongoDB] Insert failed for {collection}: {exc}")
 
@@ -2542,6 +2550,7 @@ def main() -> None:
     print(f"Backtest mode: {RUN_BACKTEST}")
     print(f"Strategy mode: {STRATEGY_MODE}")
     print(f"Run type/id: {RUN_TYPE} / {RUN_ID}")
+    print(f"MongoDB: {'configured' if mongo_store.configured else 'not configured'} db={MONGO_DB_NAME}")
 
     send_telegram(f"Bot started. Pair={SYMBOL} Paper={PAPER_MODE}")
 
