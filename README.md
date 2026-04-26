@@ -141,6 +141,22 @@ python main.py
 
 The ML layer filters SMC setups; it does not guarantee profit. Train on both wins and losses so the model can learn what to avoid.
 
+## Real-Time Price Stream
+
+The bot can listen to Binance Futures BTCUSDT tick trades, live klines, and depth updates for output and Mongo signal storage:
+
+```powershell
+$env:REALTIME_PRICE_SOURCE = "binance_ws"
+```
+
+Default combined stream:
+
+```text
+wss://fstream.binance.com/stream?streams=btcusdt@trade/btcusdt@kline_1m/btcusdt@kline_5m/btcusdt@kline_15m/btcusdt@kline_1h/btcusdt@bookTicker/btcusdt@depth
+```
+
+The WebSocket trade price is used for live display/storage. Kline snapshots are stored under `live_market.klines` with `open`, `high`, `low`, `close`, `volume`, and `is_closed`. Best bid/ask is stored from `bookTicker` under `live_market.order_book`; raw depth changes are stored under `live_market.depth_update`. Strategy entries still require completed 5M candles.
+
 ## Notes
 
 - Default mode is paper trading (`PAPER_MODE = True`).
@@ -150,4 +166,3 @@ The ML layer filters SMC setups; it does not guarantee profit. Train on both win
 
 .\.venv\Scripts\Activate.ps1
 python main.py
-
