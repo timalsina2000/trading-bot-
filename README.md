@@ -84,6 +84,63 @@ $env:NEWS_EVENTS_JSON = "E:\trading-bot\events.json"
 
 The bot avoids entries within +/-45 minutes of listed timestamps.
 
+## MongoDB + ML Training Pipeline
+
+Set MongoDB credentials in a local `.env` file or environment variables. Do not hardcode passwords in `main.py`.
+
+```powershell
+$env:MONGO_URI = "mongodb+srv://USER:PASSWORD@cluster.mongodb.net/?retryWrites=true&w=majority"
+$env:MONGO_DB_NAME = "trading_bot"
+```
+
+When `MONGO_URI` is present, the bot stores full SMC signal features in `signals` and closed trade outcomes in `trades`.
+MongoDB connects lazily on the first write, so tests/imports do not need a network connection.
+
+Each MongoDB document includes:
+
+- `run_type`: `backtest`, `paper`, or `live`
+- `run_id`: unique ID for the bot run
+- `strategy_version`
+- `model_version`
+
+Pipeline:
+
+```text
+Market Data
+  -> SMC Strategy Engine
+  -> Feature Builder
+  -> Optional ML win-probability / expected-R filter
+  -> Paper Trade / Backtest
+  -> MongoDB Trade Database
+  -> Training Pipeline
+```
+
+Train the first supervised ML filter after you have enough clean closed paper/live trades. The default minimum is 200 trades and excludes backtests:
+
+```powershell
+python train_model.py
+```
+
+Optional training filters:
+
+```powershell
+$env:MIN_TRAIN_ROWS = "200"
+$env:TRAIN_RUN_TYPES = "paper,live"
+$env:TRAIN_SYMBOL = "BTC/USDT"
+```
+
+Enable the trained model as a decision filter:
+
+```powershell
+$env:ML_ENABLED = "1"
+$env:ML_MODEL_PATH = "models\smc_filter.pkl"
+$env:ML_MIN_WIN_PROB = "0.58"
+$env:ML_MIN_EXPECTED_R = "0.15"
+python main.py
+```
+
+The ML layer filters SMC setups; it does not guarantee profit. Train on both wins and losses so the model can learn what to avoid.
+
 ## Notes
 
 - Default mode is paper trading (`PAPER_MODE = True`).
