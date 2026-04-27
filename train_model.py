@@ -20,7 +20,6 @@ MODEL_PATH = Path(os.getenv("ML_MODEL_PATH", "models/smc_filter.pkl"))
 MIN_TRAIN_ROWS = int(os.getenv("MIN_TRAIN_ROWS", "200"))
 TRAIN_RUN_TYPES = [x.strip() for x in os.getenv("TRAIN_RUN_TYPES", "paper,live").split(",") if x.strip()]
 TRAIN_SYMBOL = os.getenv("TRAIN_SYMBOL", "BTC/USDT")
-TRAIN_STRATEGY = os.getenv("TRAIN_STRATEGY", "all").lower()
 STRATEGY_VERSION = os.getenv("STRATEGY_VERSION")
 
 FEATURE_COLUMNS = [
@@ -65,16 +64,15 @@ def load_training_rows() -> pd.DataFrame:
     db = client[MONGO_DB_NAME]
     query: Dict[str, Any] = {
         "symbol": TRAIN_SYMBOL,
+        "strategy": "smc_scalp",
         "run_type": {"$in": TRAIN_RUN_TYPES},
         "features": {"$type": "object"},
         "result": {"$in": ["WIN", "LOSS"]},
     }
-    if TRAIN_STRATEGY != "all":
-        query["$or"] = [{"strategy": TRAIN_STRATEGY}, {"strategy_name": TRAIN_STRATEGY}]
     if STRATEGY_VERSION:
         query["strategy_version"] = STRATEGY_VERSION
 
-    docs = list(db.trades.find(query, {"features": 1, "result": 1, "r_multiple": 1, "run_type": 1, "run_id": 1, "strategy_name": 1, "timeframe": 1}))
+    docs = list(db.trades.find(query, {"features": 1, "result": 1, "r_multiple": 1, "run_type": 1, "run_id": 1}))
     rows: List[Dict[str, float]] = []
     for doc in docs:
         features = doc.get("features") or {}
@@ -129,18 +127,6 @@ def train() -> None:
     auc = roc_auc_score(y_win_test, win_prob) if y_win_test.nunique() == 2 else 0.0
     accuracy = accuracy_score(y_win_test, win_pred)
     mae_r = mean_absolute_error(y_r_test, r_pred)
-    feature_importance = sorted(
-        [
-            {
-                "feature": feature,
-                "classifier_importance": round(float(classifier.feature_importances_[idx]), 6),
-                "regressor_importance": round(float(regressor.feature_importances_[idx]), 6),
-            }
-            for idx, feature in enumerate(FEATURE_COLUMNS)
-        ],
-        key=lambda row: row["classifier_importance"] + row["regressor_importance"],
-        reverse=True,
-    )
 
     MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -151,25 +137,17 @@ def train() -> None:
             "rows": int(len(df)),
             "train_run_types": TRAIN_RUN_TYPES,
             "train_symbol": TRAIN_SYMBOL,
-            "train_strategy": TRAIN_STRATEGY,
             "strategy_version": STRATEGY_VERSION or "any",
             "test_accuracy": round(float(accuracy), 4),
             "test_auc": round(float(auc), 4),
             "test_r_mae": round(float(mae_r), 4),
         },
-        "feature_importance": feature_importance,
     }
     with MODEL_PATH.open("wb") as f:
         pickle.dump(payload, f)
 
     print(f"Saved model to {MODEL_PATH}")
     print(payload["metrics"])
-    print("Top feature importances:")
-    for row in feature_importance[:10]:
-        print(
-            f"  {row['feature']}: "
-            f"classifier={row['classifier_importance']} regressor={row['regressor_importance']}"
-        )
 
 
 if __name__ == "__main__":
