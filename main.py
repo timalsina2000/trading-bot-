@@ -51,20 +51,23 @@ except ImportError:
 SYMBOL = "BTC/USDT"
 EXCHANGE_NAME = os.getenv("EXCHANGE_NAME", "binance").lower()
 FALLBACK_EXCHANGES = os.getenv("FALLBACK_EXCHANGES", "binance,bybit")
-POLL_SECONDS = 60
+POLL_SECONDS = int(os.getenv("POLL_SECONDS", "300"))
 DEFAULT_LIMIT = 1200
 
 # Strategy
 STRATEGY_MODE = os.getenv("STRATEGY_MODE", "smc_scalp").lower()
 STRATEGY_VERSION = os.getenv("STRATEGY_VERSION", "smc_scalp_v1")
+ENTRY_TIMEFRAME = os.getenv("ENTRY_TIMEFRAME", "15m")
 TREND_EMA_FAST = 20
 TREND_EMA_SLOW = 50
 RSI_PERIOD = 14
 ATR_PERIOD = 14
 ADX_PERIOD = 14
 ADX_MIN_TREND = 14.0
-RISK_REWARD_1 = 1.8
-RISK_REWARD_2 = 3.2
+RR_TP1 = float(os.getenv("RR_TP1", "2.0"))
+RR_TP2 = float(os.getenv("RR_TP2", "3.0"))
+RISK_REWARD_1 = RR_TP1
+RISK_REWARD_2 = RR_TP2
 BASE_ATR_MULTIPLIER = 1.2
 CONSOLIDATION_BARS = 8
 CONSOLIDATION_ATR_FACTOR = 0.75
@@ -78,10 +81,17 @@ SMC_SWEEP_LOOKBACK = 12
 SMC_STRUCTURE_LOOKBACK = 10
 SMC_SWEEP_VALID_BARS = 4
 SMC_MIN_SCORE = 5
-SCALP_RISK_REWARD_1 = 1.05
-SCALP_RISK_REWARD_2 = 1.85
+SCALP_RISK_REWARD_1 = RR_TP1
+SCALP_RISK_REWARD_2 = RR_TP2
 SCALP_MAX_ATR_PCT = 2.0
 SCALP_MIN_ATR_PCT = 0.05
+MULTI_MIN_CONFIRMATIONS = int(os.getenv("MULTI_MIN_CONFIRMATIONS", "3"))
+MULTI_MIN_SCORE = float(os.getenv("MULTI_MIN_SCORE", "6.0"))
+STRATEGY_MIN_SCORE = float(os.getenv("STRATEGY_MIN_SCORE", "1.0"))
+MIN_STOP_ATR_MULT = float(os.getenv("MIN_STOP_ATR_MULT", "0.45"))
+MAX_STOP_ATR_MULT = float(os.getenv("MAX_STOP_ATR_MULT", "4.0"))
+MIN_STOP_PCT = float(os.getenv("MIN_STOP_PCT", "0.0007"))
+MAX_STOP_PCT = float(os.getenv("MAX_STOP_PCT", "0.025"))
 
 # Risk controls
 ACCOUNT_EQUITY = 10_000.0
@@ -122,8 +132,8 @@ NEWS_EVENTS_JSON = os.getenv("NEWS_EVENTS_JSON") or None
 MODEL_DIR = Path("models")
 ML_MODEL_PATH = Path(os.getenv("ML_MODEL_PATH", str(MODEL_DIR / "smc_filter.pkl")))
 ML_ENABLED = os.getenv("ML_ENABLED", "0") == "1"
-ML_MIN_WIN_PROB = float(os.getenv("ML_MIN_WIN_PROB", "0.58"))
-ML_MIN_EXPECTED_R = float(os.getenv("ML_MIN_EXPECTED_R", "0.15"))
+ML_MIN_WIN_PROB = float(os.getenv("ML_MIN_WIN_PROB", "0.60"))
+ML_MIN_EXPECTED_R = float(os.getenv("ML_MIN_EXPECTED_R", "0.30"))
 MODEL_VERSION = os.getenv("MODEL_VERSION", ML_MODEL_PATH.stem if ML_ENABLED else "none")
 
 # Database
@@ -162,6 +172,11 @@ class Signal:
     trailing_distance: Optional[float]
     reason: str
     rejected_reason: str = ""
+    strategy_name: str = ""
+    timeframe: str = ""
+    rr: str = ""
+    ml_win_probability: Optional[float] = None
+    ml_expected_r: Optional[float] = None
 
 
 @dataclass
@@ -181,6 +196,18 @@ class TradeResult:
     result: str
     reason: str
     features: Dict[str, Any] = field(default_factory=dict)
+    strategy_name: str = ""
+    timeframe: str = ""
+    rr: str = ""
+
+
+@dataclass
+class StrategyVote:
+    name: str
+    side: str
+    score: float
+    reasons: List[str]
+    reversal: bool = False
 
 
 # ============================================================
@@ -215,25 +242,44 @@ def send_telegram(message: str) -> None:
         print(f"[Telegram] Error: {exc}")
 
 
-def format_signal_message(signal: Signal, symbol: str, current_price: Optional[float] = None) -> str:
+def format_signal_message(
+    signal: Signal,
+    symbol: str,
+    current_price: Optional[float] = None,
+    open_position: Optional[Dict[str, Any]] = None,
+) -> str:
     price_line = f"Current price: {current_price}\n" if current_price is not None else ""
+    position_line = ""
+    if open_position:
+        position_line = (
+            f"\nOpen position: {open_position.get('state')} {open_position.get('side')} "
+            f"entry={open_position.get('entry')} SL={open_position.get('stop_loss')} "
+            f"TP1={open_position.get('tp1')} TP2={open_position.get('tp2')} "
+            f"uR={open_position.get('unrealized_r')}"
+        )
     if signal.action == "WAIT":
-        msg = f"WAIT {symbol}\n{price_line}{signal.reason}"
+        msg = f"WAIT {symbol}\n{price_line}{signal.reason}{position_line}"
         if signal.rejected_reason:
             msg += f"\nFiltered: {signal.rejected_reason}"
         return msg
 
     return (
         f"{signal.action} {symbol}\n"
+        f"Timeframe: {signal.timeframe or ENTRY_TIMEFRAME}\n"
+        f"Strategy: {signal.strategy_name or STRATEGY_MODE}\n"
         f"Confidence: {signal.confidence} (score {signal.score})\n"
         f"{price_line}"
         f"Entry: {signal.entry}\n"
         f"SL: {signal.stop_loss}\n"
         f"TP1: {signal.tp1}\n"
         f"TP2: {signal.tp2}\n"
+        f"Risk reward: {signal.rr or reward_risk_label()}\n"
+        f"Win probability: {round(signal.ml_win_probability * 100, 1) if signal.ml_win_probability is not None else 'n/a'}\n"
+        f"Expected R: {round(signal.ml_expected_r, 3) if signal.ml_expected_r is not None else 'n/a'}\n"
         f"Risk%: {round(signal.risk_pct * 100, 2)}\n"
         f"Size: {round(signal.position_size, 6)}\n"
         f"Reason: {signal.reason}"
+        f"{position_line}"
     )
 
 
@@ -276,12 +322,17 @@ def signal_to_document(signal: Signal, context: Dict[str, object]) -> Dict[str, 
         "current_price_source": context.get("current_price_source"),
         "candle_close_price": context.get("candle_close_price"),
         "action": signal.action,
+        "strategy_name": signal.strategy_name or context.get("strategy_name"),
+        "timeframe": signal.timeframe or context.get("timeframe"),
         "confidence": signal.confidence,
         "score": signal.score,
         "entry": signal.entry,
         "stop_loss": signal.stop_loss,
         "tp1": signal.tp1,
         "tp2": signal.tp2,
+        "rr": signal.rr or context.get("rr"),
+        "ml_win_probability": signal.ml_win_probability,
+        "ml_expected_r": signal.ml_expected_r,
         "risk_pct": signal.risk_pct,
         "position_size": signal.position_size,
         "trailing_distance": signal.trailing_distance,
@@ -290,6 +341,7 @@ def signal_to_document(signal: Signal, context: Dict[str, object]) -> Dict[str, 
         "context": to_plain_value(context),
         "features": to_plain_value(context.get("features", {})),
         "live_market": to_plain_value(context.get("live_market", {})),
+        "open_position": to_plain_value(context.get("open_position", {})),
         "ml_prediction": to_plain_value(context.get("ml_prediction", {})),
         "created_at": pd.Timestamp.now(tz="UTC").isoformat(),
     }
@@ -305,6 +357,8 @@ def trade_to_document(trade: TradeResult, path: Path) -> Dict[str, Any]:
         "run_id": RUN_ID,
         "log_path": str(path),
         "side": trade.side,
+        "strategy_name": trade.strategy_name,
+        "timeframe": trade.timeframe,
         "entry_time": to_plain_value(trade.entry_time),
         "exit_time": to_plain_value(trade.exit_time),
         "entry_price": trade.entry_price,
@@ -312,6 +366,7 @@ def trade_to_document(trade: TradeResult, path: Path) -> Dict[str, Any]:
         "stop_loss": trade.stop_loss,
         "tp1": trade.tp1,
         "tp2": trade.tp2,
+        "rr": trade.rr,
         "bars_held": trade.bars_held,
         "pnl": trade.pnl,
         "pnl_pct": trade.pnl_pct,
@@ -584,6 +639,7 @@ def append_csv_row(path: Path, fieldnames: List[str], row: Dict[str, object]) ->
 
 
 def log_signal(signal: Signal, context: Dict[str, object]) -> None:
+    ml_prediction = context.get("ml_prediction") if isinstance(context.get("ml_prediction"), dict) else {}
     row = {
         "timestamp": context.get("timestamp"),
         "symbol": SYMBOL,
@@ -591,12 +647,17 @@ def log_signal(signal: Signal, context: Dict[str, object]) -> None:
         "current_price_source": context.get("current_price_source"),
         "candle_close_price": context.get("candle_close_price"),
         "action": signal.action,
+        "strategy_name": signal.strategy_name or context.get("strategy_name"),
+        "timeframe": signal.timeframe or context.get("timeframe"),
         "confidence": signal.confidence,
         "score": signal.score,
         "entry": signal.entry,
         "stop_loss": signal.stop_loss,
         "tp1": signal.tp1,
         "tp2": signal.tp2,
+        "rr": signal.rr or context.get("rr"),
+        "ml_win_probability": signal.ml_win_probability if signal.ml_win_probability is not None else ml_prediction.get("win_probability"),
+        "ml_expected_r": signal.ml_expected_r if signal.ml_expected_r is not None else ml_prediction.get("expected_r"),
         "risk_pct": signal.risk_pct,
         "position_size": signal.position_size,
         "trailing_distance": signal.trailing_distance,
@@ -614,6 +675,8 @@ def log_signal(signal: Signal, context: Dict[str, object]) -> None:
 def log_trade(trade: TradeResult, path: Path = TRADE_LOG_PATH) -> None:
     row = {
         "side": trade.side,
+        "strategy_name": trade.strategy_name,
+        "timeframe": trade.timeframe,
         "entry_time": trade.entry_time,
         "exit_time": trade.exit_time,
         "entry_price": trade.entry_price,
@@ -621,6 +684,7 @@ def log_trade(trade: TradeResult, path: Path = TRADE_LOG_PATH) -> None:
         "stop_loss": trade.stop_loss,
         "tp1": trade.tp1,
         "tp2": trade.tp2,
+        "rr": trade.rr,
         "bars_held": trade.bars_held,
         "pnl": trade.pnl,
         "pnl_pct": trade.pnl_pct,
@@ -1738,17 +1802,29 @@ def structure_stop(df_5m: pd.DataFrame, side: str, entry: float, fallback_dist: 
 
 
 def dynamic_targets(side: str, entry: float, risk_distance: float, regime: str, adx_value: float) -> Tuple[float, float]:
-    rr1 = RISK_REWARD_1
-    rr2 = RISK_REWARD_2
-    if regime == "trend":
-        rr1 += 0.2
-        rr2 += 0.8
-    if adx_value >= 30:
-        rr2 += 0.6
-
     if side == "BUY":
-        return entry + risk_distance * rr1, entry + risk_distance * rr2
-    return entry - risk_distance * rr1, entry - risk_distance * rr2
+        return entry + risk_distance * RR_TP1, entry + risk_distance * RR_TP2
+    return entry - risk_distance * RR_TP1, entry - risk_distance * RR_TP2
+
+
+def reward_risk_label() -> str:
+    return f"1:{RR_TP1:g} / 1:{RR_TP2:g}"
+
+
+def validate_stop_distance(entry: float, stop_loss: float, atr_value: float) -> Optional[str]:
+    risk_distance = abs(entry - stop_loss)
+    risk_pct = safe_div(risk_distance, max(entry, 1e-9))
+    if risk_pct < MIN_STOP_PCT:
+        return "stop_loss_too_tight"
+    if risk_pct > MAX_STOP_PCT:
+        return "stop_loss_too_wide"
+    if atr_value > 0:
+        atr_mult = risk_distance / atr_value
+        if atr_mult < MIN_STOP_ATR_MULT:
+            return "stop_loss_too_tight_vs_atr"
+        if atr_mult > MAX_STOP_ATR_MULT:
+            return "stop_loss_too_wide_vs_atr"
+    return None
 
 
 def estimate_slippage_rate(atr_pct: float, position_size: float, vol_ma20: float, regime: str) -> float:
@@ -2006,10 +2082,296 @@ def analyze_smc_scalp(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[
         trailing_distance=trailing_dist,
         reason=" | ".join(reasons),
         rejected_reason="",
+        strategy_name="SMC scalping",
+        timeframe="5m",
+        rr=reward_risk_label(),
+        ml_win_probability=ml_prediction.get("win_probability"),
+        ml_expected_r=ml_prediction.get("expected_r"),
+    ), context
+
+
+def entry_dataframe(data: Dict[str, pd.DataFrame]) -> pd.DataFrame:
+    if ENTRY_TIMEFRAME not in data:
+        raise ValueError(f"ENTRY_TIMEFRAME={ENTRY_TIMEFRAME} is not available. Use one of {sorted(data.keys())}.")
+    return data[ENTRY_TIMEFRAME]
+
+
+def vote_smc(df_entry: pd.DataFrame, bias_1h: str, bias_4h: str) -> StrategyVote:
+    mss = market_structure_shift(df_entry)
+    fvg = fair_value_gap_signal(df_entry)
+    bull_ob = smc_order_block_zone(df_entry, "bullish")
+    bear_ob = smc_order_block_zone(df_entry, "bearish")
+    bull = 0.0
+    bear = 0.0
+    reasons_bull: List[str] = []
+    reasons_bear: List[str] = []
+
+    if recent_liquidity_sweep(df_entry, "bullish"):
+        bull += 2.0
+        reasons_bull.append(f"{ENTRY_TIMEFRAME} bullish liquidity sweep")
+    if recent_liquidity_sweep(df_entry, "bearish"):
+        bear += 2.0
+        reasons_bear.append(f"{ENTRY_TIMEFRAME} bearish liquidity sweep")
+    if mss == "bullish":
+        bull += 2.0
+        reasons_bull.append(f"{ENTRY_TIMEFRAME} bullish market structure shift")
+    elif mss == "bearish":
+        bear += 2.0
+        reasons_bear.append(f"{ENTRY_TIMEFRAME} bearish market structure shift")
+    if fvg == "bullish":
+        bull += 1.0
+        reasons_bull.append("bullish fair value gap")
+    elif fvg == "bearish":
+        bear += 1.0
+        reasons_bear.append("bearish fair value gap")
+    if bull_ob:
+        bull += 1.0
+        reasons_bull.append("price near bullish order block")
+    if bear_ob:
+        bear += 1.0
+        reasons_bear.append("price near bearish order block")
+    if bias_1h in {"bullish", "range"} and bias_4h != "bearish":
+        bull += 1.0
+        reasons_bull.append("1h/4h bias allows bullish setup")
+    if bias_1h in {"bearish", "range"} and bias_4h != "bullish":
+        bear += 1.0
+        reasons_bear.append("1h/4h bias allows bearish setup")
+
+    if bull >= bear and bull >= STRATEGY_MIN_SCORE:
+        return StrategyVote("SMC", "BUY", bull, reasons_bull)
+    if bear >= STRATEGY_MIN_SCORE:
+        return StrategyVote("SMC", "SELL", bear, reasons_bear)
+    return StrategyVote("SMC", "WAIT", max(bull, bear), reasons_bull + reasons_bear)
+
+
+def vote_ema_trend(df_entry: pd.DataFrame, bias_1h: str, bias_4h: str) -> StrategyVote:
+    last = df_entry.iloc[-1]
+    reasons: List[str] = []
+    if last["ema_fast"] > last["ema_slow"] and last["close"] > last["ema_fast"] and bias_1h == "bullish" and bias_4h != "bearish":
+        reasons.append(f"{ENTRY_TIMEFRAME} EMA trend bullish")
+        reasons.append("1h trend bullish")
+        return StrategyVote("EMA trend", "BUY", 2.0, reasons)
+    if last["ema_fast"] < last["ema_slow"] and last["close"] < last["ema_fast"] and bias_1h == "bearish" and bias_4h != "bullish":
+        reasons.append(f"{ENTRY_TIMEFRAME} EMA trend bearish")
+        reasons.append("1h trend bearish")
+        return StrategyVote("EMA trend", "SELL", 2.0, reasons)
+    return StrategyVote("EMA trend", "WAIT", 0.0, reasons)
+
+
+def vote_breakout(df_entry: pd.DataFrame) -> StrategyVote:
+    breakout = detect_breakout(df_entry)
+    if breakout == "bullish":
+        reasons = [f"{ENTRY_TIMEFRAME} resistance breakout"]
+        if volume_confirmation(df_entry, "bullish"):
+            reasons.append("volume confirms breakout")
+            return StrategyVote("Breakout", "BUY", 2.0, reasons)
+        return StrategyVote("Breakout", "BUY", 1.0, reasons)
+    if breakout == "bearish":
+        reasons = [f"{ENTRY_TIMEFRAME} support breakdown"]
+        if volume_confirmation(df_entry, "bearish"):
+            reasons.append("volume confirms breakdown")
+            return StrategyVote("Breakout", "SELL", 2.0, reasons)
+        return StrategyVote("Breakout", "SELL", 1.0, reasons)
+    return StrategyVote("Breakout", "WAIT", 0.0, [])
+
+
+def vote_rsi_reversal(df_entry: pd.DataFrame) -> StrategyVote:
+    last = df_entry.iloc[-1]
+    sr = near_sr_zone(df_entry)
+    pattern = candle_patterns(df_entry)
+    if last["rsi"] <= 35 and sr == "support" and pattern["direction"] != "bearish":
+        return StrategyVote("RSI reversal", "BUY", 2.0, [f"{ENTRY_TIMEFRAME} RSI oversold near support"], reversal=True)
+    if last["rsi"] >= 65 and sr == "resistance" and pattern["direction"] != "bullish":
+        return StrategyVote("RSI reversal", "SELL", 2.0, [f"{ENTRY_TIMEFRAME} RSI overbought near resistance"], reversal=True)
+    return StrategyVote("RSI reversal", "WAIT", 0.0, [], reversal=True)
+
+
+def vote_macd_momentum(df_entry: pd.DataFrame) -> StrategyVote:
+    last = df_entry.iloc[-1]
+    prev = df_entry.iloc[-2]
+    if last["macd"] > last["macd_signal"] and last["macd_hist"] > 0 and last["macd_hist"] >= prev["macd_hist"]:
+        return StrategyVote("MACD momentum", "BUY", 1.5, [f"{ENTRY_TIMEFRAME} MACD momentum bullish"])
+    if last["macd"] < last["macd_signal"] and last["macd_hist"] < 0 and last["macd_hist"] <= prev["macd_hist"]:
+        return StrategyVote("MACD momentum", "SELL", 1.5, [f"{ENTRY_TIMEFRAME} MACD momentum bearish"])
+    return StrategyVote("MACD momentum", "WAIT", 0.0, [])
+
+
+def vote_sr_bounce(df_entry: pd.DataFrame) -> StrategyVote:
+    sr = near_sr_zone(df_entry)
+    pattern = candle_patterns(df_entry)
+    if sr == "support" and pattern["direction"] == "bullish":
+        return StrategyVote("Support/resistance bounce", "BUY", 1.5, [f"{ENTRY_TIMEFRAME} bullish rejection from support"], reversal=True)
+    if sr == "resistance" and pattern["direction"] == "bearish":
+        return StrategyVote("Support/resistance bounce", "SELL", 1.5, [f"{ENTRY_TIMEFRAME} bearish rejection from resistance"], reversal=True)
+    return StrategyVote("Support/resistance bounce", "WAIT", 0.0, [], reversal=True)
+
+
+def vote_volume_trend(df_entry: pd.DataFrame, bias_1h: str) -> StrategyVote:
+    last = df_entry.iloc[-1]
+    if last["close"] > last["ema_fast"] and bias_1h == "bullish" and volume_confirmation(df_entry, "bullish"):
+        return StrategyVote("Volume trend", "BUY", 1.5, ["volume confirmation present", "volume confirms bullish trend"])
+    if last["close"] < last["ema_fast"] and bias_1h == "bearish" and volume_confirmation(df_entry, "bearish"):
+        return StrategyVote("Volume trend", "SELL", 1.5, ["volume confirmation present", "volume confirms bearish trend"])
+    return StrategyVote("Volume trend", "WAIT", 0.0, [])
+
+
+def analyze_multi_strategy(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[Signal, Dict[str, object]]:
+    required = {"5m", "15m", "1h", "4h"}
+    missing = required - set(data.keys())
+    if missing:
+        raise ValueError(f"Missing timeframes: {sorted(missing)}")
+
+    df_entry = entry_dataframe(data)
+    df_1h = data["1h"]
+    df_4h = data["4h"]
+    last = df_entry.iloc[-1]
+    ts = pd.Timestamp(last["timestamp"])
+    bias_1h = trend_bias(df_1h)
+    bias_4h = trend_bias(df_4h)
+    regime = market_regime(data["15m"])
+    vol_state = volatility_state(last)
+    adx_entry = float(last.get("adx", 0.0) or 0.0)
+    atr_value = float(last.get("atr", 0.0) or 0.0)
+    atr_pct = float(last.get("atr_pct", 0.0) or 0.0)
+
+    votes = [
+        vote_smc(df_entry, bias_1h, bias_4h),
+        vote_ema_trend(df_entry, bias_1h, bias_4h),
+        vote_breakout(df_entry),
+        vote_rsi_reversal(df_entry),
+        vote_macd_momentum(df_entry),
+        vote_sr_bounce(df_entry),
+        vote_volume_trend(df_entry, bias_1h),
+    ]
+    buy_votes = [v for v in votes if v.side == "BUY" and v.score >= STRATEGY_MIN_SCORE]
+    sell_votes = [v for v in votes if v.side == "SELL" and v.score >= STRATEGY_MIN_SCORE]
+    buy_score = sum(v.score for v in buy_votes)
+    sell_score = sum(v.score for v in sell_votes)
+    chosen_votes = buy_votes if buy_score >= sell_score else sell_votes
+    side = "BUY" if chosen_votes is buy_votes and buy_score >= sell_score else "SELL"
+    score = int(round(max(buy_score, sell_score)))
+    strategy_names = [v.name for v in chosen_votes]
+    reasons = [reason for vote in chosen_votes for reason in vote.reasons]
+    rejected: List[str] = []
+
+    if len(chosen_votes) < MULTI_MIN_CONFIRMATIONS or max(buy_score, sell_score) < MULTI_MIN_SCORE:
+        rejected.append("not_enough_strategy_confirmation")
+        side = "WAIT"
+    if buy_score == sell_score:
+        rejected.append("strategy_votes_conflict")
+        side = "WAIT"
+    if regime == "chop" and not any(v.reversal for v in chosen_votes):
+        rejected.append("chop_market_without_reversal_strategy")
+    if atr_pct < SCALP_MIN_ATR_PCT:
+        rejected.append("volatility_too_low")
+    if atr_pct > SCALP_MAX_ATR_PCT:
+        rejected.append("volatility_spike_too_high")
+    if adx_entry < ADX_MIN_TREND and not any(v.reversal for v in chosen_votes):
+        rejected.append("weak_trend_adx_filter")
+    if news_risk_active(ts):
+        rejected.append("high_impact_news_window")
+    if guard.trading_paused():
+        rejected.append("risk_guard_pause_active")
+    current_drawdown = safe_div(guard.start_equity - guard.equity, guard.start_equity)
+    if current_drawdown > MAX_DRAWDOWN_PCT * 0.85:
+        rejected.append("equity_protection_active")
+
+    feature_snapshot = build_smc_feature_snapshot(data)
+    ml_features: Dict[str, float] = {}
+    ml_prediction: Dict[str, Any] = {"enabled": False, "decision": "passive"}
+    entry = round(float(last["close"]), 2)
+
+    if side in {"BUY", "SELL"}:
+        sl, tp1, tp2, risk_pct, pos_size, trailing_dist = build_trade_levels(
+            side=side,
+            df_5m=df_entry,
+            entry=entry,
+            current_atr=atr_value,
+            score=score,
+            regime=regime,
+            vol_state=vol_state,
+            adx_value=adx_entry,
+            equity=guard.equity,
+        )
+        stop_reject = validate_stop_distance(entry, sl, atr_value)
+        if stop_reject:
+            rejected.append(stop_reject)
+            side = "WAIT"
+    else:
+        sl = tp1 = tp2 = trailing_dist = None
+        risk_pct = 0.0
+        pos_size = 0.0
+
+    if side in {"BUY", "SELL"}:
+        ml_features = build_ml_features(feature_snapshot, side, int(round(buy_score)), int(round(sell_score)))
+        ml_prediction = ml_filter.predict(ml_features)
+        if ml_prediction.get("decision") == "skip":
+            rejected.append("ml_filter_skip")
+            side = "WAIT"
+
+    context = {
+        "timestamp": ts,
+        "current_price": entry,
+        "regime": regime,
+        "volatility_state": vol_state,
+        "bull_score": round(buy_score, 2),
+        "bear_score": round(sell_score, 2),
+        "strategy_name": "Multi-strategy confirmation",
+        "strategy_votes": [to_plain_value(v.__dict__) for v in votes],
+        "timeframe": ENTRY_TIMEFRAME,
+        "rr": reward_risk_label(),
+        "features": {**feature_snapshot, **ml_features, "strategy_count": float(len(chosen_votes)), "timeframe_code": 15.0 if ENTRY_TIMEFRAME == "15m" else 5.0},
+        "ml_prediction": ml_prediction,
+    }
+
+    if rejected or side == "WAIT":
+        return Signal(
+            action="WAIT",
+            confidence=confidence_label(score),
+            score=score,
+            entry=None,
+            stop_loss=None,
+            tp1=None,
+            tp2=None,
+            risk_pct=0.0,
+            position_size=0.0,
+            trailing_distance=None,
+            reason=" | ".join(reasons) if reasons else "No valid multi-strategy alignment",
+            rejected_reason=" | ".join(rejected),
+            strategy_name="Multi-strategy confirmation",
+            timeframe=ENTRY_TIMEFRAME,
+            rr=reward_risk_label(),
+            ml_win_probability=ml_prediction.get("win_probability"),
+            ml_expected_r=ml_prediction.get("expected_r"),
+        ), context
+
+    if ml_prediction.get("enabled"):
+        reasons.append("ML filter passed")
+
+    return Signal(
+        action=side,
+        confidence=confidence_label(score),
+        score=score,
+        entry=entry,
+        stop_loss=sl,
+        tp1=tp1,
+        tp2=tp2,
+        risk_pct=risk_pct,
+        position_size=pos_size,
+        trailing_distance=trailing_dist,
+        reason=" | ".join(reasons),
+        rejected_reason="",
+        strategy_name="Multi-strategy confirmation",
+        timeframe=ENTRY_TIMEFRAME,
+        rr=reward_risk_label(),
+        ml_win_probability=ml_prediction.get("win_probability"),
+        ml_expected_r=ml_prediction.get("expected_r"),
     ), context
 
 
 def analyze_market(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[Signal, Dict[str, object]]:
+    if STRATEGY_MODE == "multi":
+        return analyze_multi_strategy(data, guard)
     if STRATEGY_MODE == "smc_scalp":
         return analyze_smc_scalp(data, guard)
 
@@ -2223,9 +2585,9 @@ class PaperTradeTracker:
         self.guard = guard
         self.open_trade = None
 
-    def maybe_open(self, signal: Signal, ts: pd.Timestamp, features: Optional[Dict[str, Any]] = None) -> None:
+    def maybe_open(self, signal: Signal, ts: pd.Timestamp, features: Optional[Dict[str, Any]] = None) -> bool:
         if signal.action not in {"BUY", "SELL"} or self.open_trade is not None:
-            return
+            return False
 
         self.open_trade = {
             "side": signal.action,
@@ -2239,6 +2601,36 @@ class PaperTradeTracker:
             "risk_distance": abs(signal.entry - signal.stop_loss),
             "tp1_hit": False,
             "features": features or {},
+            "strategy_name": signal.strategy_name,
+            "timeframe": signal.timeframe,
+            "rr": signal.rr,
+        }
+        return True
+
+    def open_position_summary(self, current_price: Optional[float] = None) -> Optional[Dict[str, Any]]:
+        if self.open_trade is None:
+            return None
+        t = self.open_trade
+        side = t["side"]
+        entry = float(t["entry"])
+        sign = map_side_to_sign(side)
+        unrealized_r = None
+        if current_price is not None:
+            risk_distance = max(float(t["risk_distance"]), 1e-9)
+            unrealized_r = round(((float(current_price) - entry) * sign) / risk_distance, 4)
+        return {
+            "state": "HOLD",
+            "side": side,
+            "strategy_name": t.get("strategy_name"),
+            "timeframe": t.get("timeframe"),
+            "entry_time": t["entry_time"],
+            "entry": entry,
+            "stop_loss": t["sl"],
+            "tp1": t["tp1"],
+            "tp2": t["tp2"],
+            "rr": t.get("rr"),
+            "tp1_hit": t["tp1_hit"],
+            "unrealized_r": unrealized_r,
         }
 
     def update(self, df_5m: pd.DataFrame) -> Optional[TradeResult]:
@@ -2339,6 +2731,9 @@ class PaperTradeTracker:
             result="WIN" if pnl > 0 else "LOSS",
             reason=exit_reason,
             features=t.get("features", {}),
+            strategy_name=str(t.get("strategy_name") or ""),
+            timeframe=str(t.get("timeframe") or ""),
+            rr=str(t.get("rr") or ""),
         )
 
         self.guard.update_after_trade(result.pnl)
@@ -2361,17 +2756,20 @@ def compute_backtest_metrics(trades: List[TradeResult], start_equity: float) -> 
         return {
             "trades": 0,
             "win_rate": 0.0,
-            "payoff_ratio": 0.0,
-            "avg_duration_bars": 0.0,
-            "sharpe_like": 0.0,
             "net_pnl": 0.0,
+            "avg_r": 0.0,
+            "profit_factor": 0.0,
             "max_drawdown_pct": 0.0,
+            "long_win_rate": 0.0,
+            "short_win_rate": 0.0,
+            "avg_duration_bars": 0.0,
+            "strategy_performance": {},
+            "timeframe_performance": {},
         }
 
     pnls = [t.pnl for t in trades]
     wins = [p for p in pnls if p > 0]
     losses = [p for p in pnls if p < 0]
-    rets = [t.pnl_pct for t in trades]
 
     equity = start_equity
     peak = start_equity
@@ -2382,39 +2780,59 @@ def compute_backtest_metrics(trades: List[TradeResult], start_equity: float) -> 
         dd = safe_div((peak - equity), peak)
         max_dd = max(max_dd, dd)
 
-    avg_ret = statistics.mean(rets) if rets else 0.0
-    std_ret = statistics.pstdev(rets) if len(rets) > 1 else 0.0
-    sharpe_like = safe_div(avg_ret, std_ret) * math.sqrt(len(rets)) if std_ret > 0 else 0.0
+    def group_performance(key_fn) -> Dict[str, Dict[str, float]]:
+        out: Dict[str, Dict[str, float]] = {}
+        keys = sorted({key_fn(t) or "unknown" for t in trades})
+        for key in keys:
+            subset = [t for t in trades if (key_fn(t) or "unknown") == key]
+            subset_wins = [t for t in subset if t.pnl > 0]
+            out[str(key)] = {
+                "trades": len(subset),
+                "win_rate": round(safe_div(len(subset_wins), len(subset)), 4),
+                "net_pnl": round(sum(t.pnl for t in subset), 4),
+                "avg_r": round(statistics.mean([t.r_multiple for t in subset]), 4) if subset else 0.0,
+            }
+        return out
+
+    longs = [t for t in trades if t.side == "BUY"]
+    shorts = [t for t in trades if t.side == "SELL"]
 
     return {
         "trades": len(trades),
         "win_rate": round(len(wins) / len(trades), 4),
-        "payoff_ratio": round(safe_div(statistics.mean(wins) if wins else 0.0, abs(statistics.mean(losses)) if losses else 1.0), 4),
-        "avg_duration_bars": round(statistics.mean([t.bars_held for t in trades]), 2),
-        "sharpe_like": round(sharpe_like, 4),
         "net_pnl": round(sum(pnls), 4),
+        "avg_r": round(statistics.mean([t.r_multiple for t in trades]), 4),
+        "profit_factor": round(safe_div(sum(wins), abs(sum(losses)) if losses else 0.0), 4),
         "max_drawdown_pct": round(max_dd, 4),
+        "long_win_rate": round(safe_div(len([t for t in longs if t.pnl > 0]), len(longs)), 4),
+        "short_win_rate": round(safe_div(len([t for t in shorts if t.pnl > 0]), len(shorts)), 4),
+        "avg_duration_bars": round(statistics.mean([t.bars_held for t in trades]), 2),
+        "strategy_performance": group_performance(lambda t: t.strategy_name),
+        "timeframe_performance": group_performance(lambda t: t.timeframe),
     }
 
 
 def run_backtest(symbol: str, limit: int = BACKTEST_LIMIT) -> None:
     print(f"Running backtest for {symbol} with {limit} candles...")
+    backtest_entry_tf = "5m" if STRATEGY_MODE == "smc_scalp" else ENTRY_TIMEFRAME
+    print(f"Backtest entry timeframe: {backtest_entry_tf}")
 
-    df_5m = fetch_ohlcv(symbol, BACKTEST_TIMEFRAME, limit=limit)
+    df_5m = fetch_ohlcv(symbol, "5m", limit=limit)
     data_all = {
         "5m": df_5m,
         "15m": resample_ohlcv(df_5m, "15min"),
         "1h": resample_ohlcv(df_5m, "1h"),
         "4h": resample_ohlcv(df_5m, "4h"),
     }
+    df_entry_all = data_all.get(backtest_entry_tf, df_5m)
 
     guard = RiskGuard()
     stats = StrategyStats()
     tracker = PaperTradeTracker(guard)
     trades: List[TradeResult] = []
 
-    for i in range(180, len(df_5m)):
-        ts = df_5m.iloc[i]["timestamp"]
+    for i in range(80, len(df_entry_all)):
+        ts = df_entry_all.iloc[i]["timestamp"]
 
         sliced = {}
         valid = True
@@ -2432,9 +2850,10 @@ def run_backtest(symbol: str, limit: int = BACKTEST_LIMIT) -> None:
         log_signal(signal, context)
 
         # Backtest entry on next candle open with slippage
-        if signal.action in {"BUY", "SELL"} and tracker.open_trade is None and i + 1 < len(df_5m):
-            next_open = float(df_5m.iloc[i + 1]["open"])
-            row = df_5m.iloc[i]
+        if signal.action in {"BUY", "SELL"} and tracker.open_trade is None and i + 1 < len(df_entry_all):
+            next_entry_row = df_entry_all.iloc[i + 1]
+            next_open = float(next_entry_row["open"])
+            row = df_entry_all.iloc[i]
             atr_pct_now = float(row.get("atr_pct", 0.8) or 0.8)
             vol_ma_now = float(row.get("vol_ma20", 0.0) or 0.0)
             regime_hint = "trend" if float(row.get("adx", 0.0) or 0.0) >= 25 else "chop"
@@ -2454,7 +2873,7 @@ def run_backtest(symbol: str, limit: int = BACKTEST_LIMIT) -> None:
             else:
                 sl, tp1, tp2, risk_pct, pos_size, trailing_dist = build_trade_levels(
                     side=signal.action,
-                    df_5m=sliced["5m"],
+                    df_5m=sliced[ENTRY_TIMEFRAME],
                     entry=entry,
                     current_atr=float(row.get("atr", 0.0) or 0.0),
                     score=signal.score,
@@ -2477,10 +2896,15 @@ def run_backtest(symbol: str, limit: int = BACKTEST_LIMIT) -> None:
                 trailing_distance=trailing_dist,
                 reason=signal.reason,
                 rejected_reason=signal.rejected_reason,
+                strategy_name=signal.strategy_name,
+                timeframe=signal.timeframe,
+                rr=signal.rr,
+                ml_win_probability=signal.ml_win_probability,
+                ml_expected_r=signal.ml_expected_r,
             )
-            tracker.maybe_open(shifted_signal, df_5m.iloc[i + 1]["timestamp"], context.get("features", {}))
+            tracker.maybe_open(shifted_signal, next_entry_row["timestamp"], context.get("features", {}))
 
-        closed = tracker.update(df_5m.iloc[: i + 1])
+        closed = tracker.update(df_5m[df_5m["timestamp"] <= ts])
         if closed:
             trades.append(closed)
             log_trade(closed, path=BACKTEST_LOG_PATH)
@@ -2497,21 +2921,44 @@ def run_backtest(symbol: str, limit: int = BACKTEST_LIMIT) -> None:
 # OUTPUT
 # ============================================================
 def print_signal(signal: Signal, context: Dict[str, object]) -> None:
+    open_position = context.get("open_position") or {}
+    ml_prediction = context.get("ml_prediction") if isinstance(context.get("ml_prediction"), dict) else {}
+    win_prob = signal.ml_win_probability if signal.ml_win_probability is not None else ml_prediction.get("win_probability")
+    expected_r = signal.ml_expected_r if signal.ml_expected_r is not None else ml_prediction.get("expected_r")
     print("\n" + "=" * 72)
-    print(f"ACTION        : {signal.action}")
-    print(f"CONFIDENCE    : {signal.confidence} (score {signal.score})")
-    print(f"CURRENT PRICE : {context.get('current_price')}")
-    print(f"ENTRY         : {signal.entry}")
-    print(f"STOP LOSS     : {signal.stop_loss}")
-    print(f"TP1 / TP2     : {signal.tp1} / {signal.tp2}")
-    print(f"RISK %        : {round(signal.risk_pct * 100, 2)}")
-    print(f"POSITION SIZE : {round(signal.position_size, 6)}")
-    print(f"TRAIL DIST    : {signal.trailing_distance}")
-    print(f"REGIME        : {context.get('regime')} | VOL: {context.get('volatility_state')}")
-    print(f"BULL/BEAR     : {context.get('bull_score')} / {context.get('bear_score')}")
-    print(f"REASON        : {signal.reason}")
+    print(f"ACTION       : {signal.action}")
+    print(f"SYMBOL       : {SYMBOL} Perpetual")
+    print(f"TIMEFRAME    : {signal.timeframe or context.get('timeframe') or ENTRY_TIMEFRAME}")
+    print(f"STRATEGY     : {signal.strategy_name or context.get('strategy_name') or STRATEGY_MODE}")
+    print(f"CURRENT PRICE: {context.get('current_price')}")
+    print(f"ENTRY        : {signal.entry}")
+    print(f"STOP LOSS    : {signal.stop_loss}")
+    print(f"TP1          : {signal.tp1}")
+    print(f"TP2          : {signal.tp2}")
+    print(f"RISK REWARD  : {signal.rr or context.get('rr') or reward_risk_label()}")
+    print(f"CONFIDENCE   : {signal.confidence} (score {signal.score})")
+    print(f"WIN PROB     : {round(win_prob * 100, 1) if win_prob is not None else 'n/a'}")
+    print(f"EXPECTED R   : {round(expected_r, 3) if expected_r is not None else 'n/a'}")
+    print(f"RISK %       : {round(signal.risk_pct * 100, 2)}")
+    print(f"POSITION SIZE: {round(signal.position_size, 6)}")
+    print(f"TRAIL DIST   : {signal.trailing_distance}")
+    print(f"REGIME       : {context.get('regime')} | VOL: {context.get('volatility_state')}")
+    print(f"BULL/BEAR    : {context.get('bull_score')} / {context.get('bear_score')}")
+    print("REASON:")
+    for item in [part.strip() for part in signal.reason.split("|") if part.strip()]:
+        print(f"- {item}")
     if signal.rejected_reason:
-        print(f"FILTERED      : {signal.rejected_reason}")
+        print(f"FILTERED     : {signal.rejected_reason}")
+    if isinstance(open_position, dict) and open_position:
+        print(
+            "OPEN POSITION: "
+            f"{open_position.get('state')} {open_position.get('side')} "
+            f"entry={open_position.get('entry')} "
+            f"sl={open_position.get('stop_loss')} "
+            f"tp1={open_position.get('tp1')} "
+            f"tp2={open_position.get('tp2')} "
+            f"unrealized_r={open_position.get('unrealized_r')}"
+        )
     print("=" * 72)
 
 
@@ -2526,6 +2973,12 @@ def enrich_live_context_price(context: Dict[str, object]) -> None:
         REALTIME_PRICE_SOURCE if current_price is not None and current_price != fallback_price else "candle"
     )
     context["current_price"] = current_price
+
+
+def attach_open_position_context(context: Dict[str, object], tracker: PaperTradeTracker) -> None:
+    current_price = context.get("current_price")
+    price = float(current_price) if current_price is not None else None
+    context["open_position"] = tracker.open_position_summary(price)
 
 
 # ============================================================
@@ -2649,6 +3102,8 @@ def main() -> None:
     print(f"Telegram: {'enabled' if TELEGRAM_ENABLED else 'disabled'}")
     print(f"Backtest mode: {RUN_BACKTEST}")
     print(f"Strategy mode: {STRATEGY_MODE}")
+    print(f"Entry timeframe: {ENTRY_TIMEFRAME}")
+    print(f"Update interval: {POLL_SECONDS}s")
     print(f"Run type/id: {RUN_TYPE} / {RUN_ID}")
     print(f"MongoDB: {'configured' if mongo_store.configured else 'not configured'} db={MONGO_DB_NAME}")
     print(f"Realtime price source: {REALTIME_PRICE_SOURCE}")
@@ -2681,8 +3136,6 @@ def main() -> None:
             guard.tick()
             signal, context = analyze_market(data, guard)
             enrich_live_context_price(context)
-            print_signal(signal, context)
-            log_signal(signal, context)
 
             closed = tracker.update(data["5m"])
             if closed:
@@ -2699,14 +3152,28 @@ def main() -> None:
             signal_ts = pd.Timestamp(context.get("timestamp", data["5m"].iloc[-1]["timestamp"]))
             is_new_entry_candle = last_entry_timestamp is None or signal_ts > last_entry_timestamp
             if signal.action in {"BUY", "SELL"} and is_new_entry_candle:
-                tracker.maybe_open(signal, signal_ts, context.get("features", {}))
-                execute_trade(signal)
-                last_entry_timestamp = signal_ts
+                opened = tracker.maybe_open(signal, signal_ts, context.get("features", {}))
+                if opened:
+                    execute_trade(signal)
+                    last_entry_timestamp = signal_ts
+                else:
+                    print("[Signal Skipped] Paper trade already open")
             elif signal.action in {"BUY", "SELL"}:
                 print(f"[Signal Skipped] Already processed entry candle {signal_ts}")
 
+            attach_open_position_context(context, tracker)
+            print_signal(signal, context)
+            log_signal(signal, context)
+
             if signal.action in {"BUY", "SELL"} or last_action != "WAIT":
-                send_telegram(format_signal_message(signal, SYMBOL, context.get("current_price")))
+                send_telegram(
+                    format_signal_message(
+                        signal,
+                        SYMBOL,
+                        context.get("current_price"),
+                        context.get("open_position") if isinstance(context.get("open_position"), dict) else None,
+                    )
+                )
 
             last_action = signal.action
 

@@ -1,10 +1,13 @@
-# BTC/USDT Multi-Timeframe Trading Bot
+# BTC/USDT Multi-Strategy Futures Signal Bot
 
-Python bot with multi-timeframe signal scoring, adaptive risk controls, paper-trade tracking, and historical backtesting.
+Python bot with multi-strategy signal scoring, 15m entry support, adaptive risk controls, paper-trade tracking, MongoDB logging, ML filtering, and historical backtesting.
 
 ## What Improved
 
 - Better signal precision:
+  - `STRATEGY_MODE=multi` scans SMC, EMA trend, breakout, RSI reversal, MACD momentum, support/resistance bounce, and volume trend confirmation
+  - `ENTRY_TIMEFRAME=15m` uses 15m candles for entries with 1h/4h trend confirmation
+  - Fixed reward-to-risk targets: `TP1 = 2R`, `TP2 = 3R`
   - EMA + RSI + MACD + breakout + multi-candle pattern checks (engulfing, pin bar, inside bar)
   - Volume spike confirmation
   - Support/resistance confluence
@@ -18,7 +21,8 @@ Python bot with multi-timeframe signal scoring, adaptive risk controls, paper-tr
   - Max-drawdown and consecutive-loss pause guard
 - Backtesting:
   - Historical simulation with slippage + fee modeling
-  - Win rate, payoff ratio, average duration, Sharpe-like metric, net PnL, max drawdown
+  - Total trades, win rate, net PnL, average R, profit factor, max drawdown, long/short win rate, average bars held
+  - Strategy-wise and timeframe-wise performance
   - Per-signal/per-trade CSV outputs
 - Data quality and resilience:
   - OHLCV sanitation (NaNs, malformed candles, outliers)
@@ -48,19 +52,36 @@ pip install -r requirements.txt
 python main.py
 ```
 
+Multi-strategy 15m paper signal mode:
+
+```powershell
+$env:STRATEGY_MODE = "multi"
+$env:ENTRY_TIMEFRAME = "15m"
+$env:RR_TP1 = "2.0"
+$env:RR_TP2 = "3.0"
+$env:POLL_SECONDS = "300"
+python main.py
+```
+
+Default live paper mode now updates every 5 minutes. Use `POLL_SECONDS` if you want a different interval.
+
 ## Run Backtest
 
 PowerShell:
 
 ```powershell
 $env:RUN_BACKTEST = "1"
+$env:STRATEGY_MODE = "multi"
+$env:ENTRY_TIMEFRAME = "15m"
 python main.py
 ```
 
-Optional timeframe env:
+The backtest always loads 5m candles as the base data so TP/SL exits can be checked with finer resolution. `ENTRY_TIMEFRAME` controls the signal candle.
+
+Optional:
 
 ```powershell
-$env:BACKTEST_TIMEFRAME = "5m"
+$env:BACKTEST_LIMIT = "2500"
 ```
 
 ## Optional High-Impact News Filter
@@ -93,7 +114,7 @@ $env:MONGO_URI = "mongodb+srv://USER:PASSWORD@cluster.mongodb.net/?retryWrites=t
 $env:MONGO_DB_NAME = "trading_bot"
 ```
 
-When `MONGO_URI` is present, the bot stores full SMC signal features in `signals` and closed trade outcomes in `trades`.
+When `MONGO_URI` is present, the bot stores full signal features in `signals` and closed trade outcomes in `trades`.
 MongoDB connects lazily on the first write, so tests/imports do not need a network connection.
 
 Each MongoDB document includes:
@@ -107,7 +128,7 @@ Pipeline:
 
 ```text
 Market Data
-  -> SMC Strategy Engine
+  -> Multi-Strategy Engine
   -> Feature Builder
   -> Optional ML win-probability / expected-R filter
   -> Paper Trade / Backtest
@@ -129,17 +150,17 @@ $env:TRAIN_RUN_TYPES = "paper,live"
 $env:TRAIN_SYMBOL = "BTC/USDT"
 ```
 
-Enable the trained model as a decision filter:
+Enable the trained model as a decision filter. The default thresholds are now 60% win probability and 0.30 expected R:
 
 ```powershell
 $env:ML_ENABLED = "1"
 $env:ML_MODEL_PATH = "models\smc_filter.pkl"
-$env:ML_MIN_WIN_PROB = "0.58"
-$env:ML_MIN_EXPECTED_R = "0.15"
+$env:ML_MIN_WIN_PROB = "0.60"
+$env:ML_MIN_EXPECTED_R = "0.30"
 python main.py
 ```
 
-The ML layer filters SMC setups; it does not guarantee profit. Train on both wins and losses so the model can learn what to avoid.
+The ML layer filters trade setups; it does not guarantee profit. Train on both wins and losses so the model can learn what to avoid. Training prints test accuracy, AUC, expected-R MAE, and top feature importances.
 
 ## Real-Time Price Stream
 
@@ -155,7 +176,7 @@ Default combined stream:
 wss://fstream.binance.com/stream?streams=btcusdt@trade/btcusdt@kline_1m/btcusdt@kline_5m/btcusdt@kline_15m/btcusdt@kline_1h/btcusdt@bookTicker/btcusdt@depth
 ```
 
-The WebSocket trade price is used for live display/storage. Kline snapshots are stored under `live_market.klines` with `open`, `high`, `low`, `close`, `volume`, and `is_closed`. Best bid/ask is stored from `bookTicker` under `live_market.order_book`; raw depth changes are stored under `live_market.depth_update`. Strategy entries still require completed 5M candles.
+The WebSocket trade price is used for live display/storage. Kline snapshots are stored under `live_market.klines` with `open`, `high`, `low`, `close`, `volume`, and `is_closed`. Best bid/ask is stored from `bookTicker` under `live_market.order_book`; raw depth changes are stored under `live_market.depth_update`. Strategy entries still require completed candles.
 
 ## Notes
 
