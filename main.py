@@ -51,20 +51,21 @@ except ImportError:
 SYMBOL = "BTC/USDT"
 EXCHANGE_NAME = os.getenv("EXCHANGE_NAME", "binance").lower()
 FALLBACK_EXCHANGES = os.getenv("FALLBACK_EXCHANGES", "binance,bybit")
-POLL_SECONDS = 60
+POLL_SECONDS = int(os.getenv("POLL_SECONDS", "3600"))
 DEFAULT_LIMIT = 1200
 
 # Strategy
-STRATEGY_MODE = os.getenv("STRATEGY_MODE", "smc_scalp").lower()
-STRATEGY_VERSION = os.getenv("STRATEGY_VERSION", "smc_scalp_v1")
+STRATEGY_MODE = os.getenv("STRATEGY_MODE", "day_swing").lower()
+STRATEGY_VERSION = os.getenv("STRATEGY_VERSION", "day_swing_v1")
+ENTRY_TIMEFRAME = os.getenv("ENTRY_TIMEFRAME", "1h")
 TREND_EMA_FAST = 20
 TREND_EMA_SLOW = 50
 RSI_PERIOD = 14
 ATR_PERIOD = 14
 ADX_PERIOD = 14
 ADX_MIN_TREND = 14.0
-RISK_REWARD_1 = 1.8
-RISK_REWARD_2 = 3.2
+RISK_REWARD_1 = float(os.getenv("RR_TP1", "3.0"))
+RISK_REWARD_2 = float(os.getenv("RR_TP2", "4.0"))
 BASE_ATR_MULTIPLIER = 1.2
 CONSOLIDATION_BARS = 8
 CONSOLIDATION_ATR_FACTOR = 0.75
@@ -78,8 +79,8 @@ SMC_SWEEP_LOOKBACK = 12
 SMC_STRUCTURE_LOOKBACK = 10
 SMC_SWEEP_VALID_BARS = 4
 SMC_MIN_SCORE = 5
-SCALP_RISK_REWARD_1 = 1.05
-SCALP_RISK_REWARD_2 = 1.85
+SCALP_RISK_REWARD_1 = RISK_REWARD_1
+SCALP_RISK_REWARD_2 = RISK_REWARD_2
 SCALP_MAX_ATR_PCT = 2.0
 SCALP_MIN_ATR_PCT = 0.05
 
@@ -276,12 +277,15 @@ def signal_to_document(signal: Signal, context: Dict[str, object]) -> Dict[str, 
         "current_price_source": context.get("current_price_source"),
         "candle_close_price": context.get("candle_close_price"),
         "action": signal.action,
+        "strategy_name": context.get("strategy_name"),
+        "timeframe": context.get("timeframe"),
         "confidence": signal.confidence,
         "score": signal.score,
         "entry": signal.entry,
         "stop_loss": signal.stop_loss,
         "tp1": signal.tp1,
         "tp2": signal.tp2,
+        "rr": context.get("rr"),
         "risk_pct": signal.risk_pct,
         "position_size": signal.position_size,
         "trailing_distance": signal.trailing_distance,
@@ -591,12 +595,15 @@ def log_signal(signal: Signal, context: Dict[str, object]) -> None:
         "current_price_source": context.get("current_price_source"),
         "candle_close_price": context.get("candle_close_price"),
         "action": signal.action,
+        "strategy_name": context.get("strategy_name"),
+        "timeframe": context.get("timeframe"),
         "confidence": signal.confidence,
         "score": signal.score,
         "entry": signal.entry,
         "stop_loss": signal.stop_loss,
         "tp1": signal.tp1,
         "tp2": signal.tp2,
+        "rr": context.get("rr"),
         "risk_pct": signal.risk_pct,
         "position_size": signal.position_size,
         "trailing_distance": signal.trailing_distance,
@@ -1052,13 +1059,23 @@ def resample_ohlcv(df_5m: pd.DataFrame, rule: str) -> pd.DataFrame:
 
 
 def fetch_all_timeframes(symbol: str, client=None, limit: int = DEFAULT_LIMIT) -> Dict[str, pd.DataFrame]:
+    # Day/swing mode uses higher-timeframe candles directly from the exchange.
+    # The 5m stream is still loaded only for paper-trade TP/SL tracking.
     df_5m = fetch_ohlcv(symbol, "5m", limit=limit, client=client)
-    return {
-        "5m": df_5m,
-        "15m": resample_ohlcv(df_5m, "15min"),
-        "1h": resample_ohlcv(df_5m, "1h"),
-        "4h": resample_ohlcv(df_5m, "4h"),
-    }
+    if STRATEGY_MODE == "smc_scalp":
+        return {
+            "5m": df_5m,
+            "15m": resample_ohlcv(df_5m, "15min"),
+            "1h": resample_ohlcv(df_5m, "1h"),
+            "4h": resample_ohlcv(df_5m, "4h"),
+        }
+
+    frames = {"5m": df_5m}
+    for timeframe in sorted({"15m", "30m", "1h", "4h", ENTRY_TIMEFRAME}):
+        if timeframe == "5m":
+            continue
+        frames[timeframe] = fetch_ohlcv(symbol, timeframe, limit=limit, client=client)
+    return frames
 
 
 # ============================================================
@@ -1740,15 +1757,14 @@ def structure_stop(df_5m: pd.DataFrame, side: str, entry: float, fallback_dist: 
 def dynamic_targets(side: str, entry: float, risk_distance: float, regime: str, adx_value: float) -> Tuple[float, float]:
     rr1 = RISK_REWARD_1
     rr2 = RISK_REWARD_2
-    if regime == "trend":
-        rr1 += 0.2
-        rr2 += 0.8
-    if adx_value >= 30:
-        rr2 += 0.6
 
     if side == "BUY":
         return entry + risk_distance * rr1, entry + risk_distance * rr2
     return entry - risk_distance * rr1, entry - risk_distance * rr2
+
+
+def reward_risk_label() -> str:
+    return f"1:{RISK_REWARD_1:g} / 1:{RISK_REWARD_2:g}"
 
 
 def estimate_slippage_rate(atr_pct: float, position_size: float, vol_ma20: float, regime: str) -> float:
@@ -2013,24 +2029,24 @@ def analyze_market(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[Sig
     if STRATEGY_MODE == "smc_scalp":
         return analyze_smc_scalp(data, guard)
 
-    required = {"5m", "15m", "1h", "4h"}
+    required = {"5m", ENTRY_TIMEFRAME, "1h", "4h"}
     missing = required - set(data.keys())
     if missing:
         raise ValueError(f"Missing timeframes: {sorted(missing)}")
 
     df_5m = data["5m"]
-    df_15m = data["15m"]
+    df_entry = data[ENTRY_TIMEFRAME]
+    df_15m = data.get("15m", df_entry)
     df_1h = data["1h"]
     df_4h = data["4h"]
 
-    last_5m = df_5m.iloc[-1]
-    last_15m = df_15m.iloc[-1]
+    last_entry = df_entry.iloc[-1]
 
-    ts = pd.Timestamp(last_5m["timestamp"])
-    regime = market_regime(df_15m)
-    vol_state = volatility_state(last_15m)
-    adx_15m = float(last_15m.get("adx", 0.0) or 0.0)
-    weights = score_weight_profile(regime, adx_15m)
+    ts = pd.Timestamp(last_entry["timestamp"])
+    regime = market_regime(df_entry)
+    vol_state = volatility_state(last_entry)
+    adx_entry = float(last_entry.get("adx", 0.0) or 0.0)
+    weights = score_weight_profile(regime, adx_entry)
 
     reasons: List[str] = []
     rejected: List[str] = []
@@ -2041,10 +2057,10 @@ def analyze_market(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[Sig
 
     bias_4h = trend_bias(df_4h)
     bias_1h = trend_bias(df_1h)
-    breakout_15m = detect_breakout(df_15m)
-    patterns = candle_patterns(df_5m)
-    sr = near_sr_zone(df_15m)
-    ob = order_block_signal(df_15m)
+    breakout_entry = detect_breakout(df_entry)
+    patterns = candle_patterns(df_entry)
+    sr = near_sr_zone(df_entry)
+    ob = order_block_signal(df_entry)
 
     # Trend bucket
     if bias_4h == "bullish":
@@ -2066,42 +2082,42 @@ def analyze_market(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[Sig
         reasons.append("1H bearish structure")
 
     # Momentum bucket
-    if last_15m["rsi"] > 55:
+    if last_entry["rsi"] > 55:
         bull_score += 1.0 * weights["momentum"]
         buckets_bull.add("momentum")
         reasons.append("RSI bullish")
-    elif last_15m["rsi"] < 45:
+    elif last_entry["rsi"] < 45:
         bear_score += 1.0 * weights["momentum"]
         buckets_bear.add("momentum")
         reasons.append("RSI bearish")
 
-    if last_15m["macd"] > last_15m["macd_signal"] and last_15m["macd_hist"] > 0:
+    if last_entry["macd"] > last_entry["macd_signal"] and last_entry["macd_hist"] > 0:
         bull_score += 1.0 * weights["momentum"]
         buckets_bull.add("momentum")
         reasons.append("MACD bullish")
-    elif last_15m["macd"] < last_15m["macd_signal"] and last_15m["macd_hist"] < 0:
+    elif last_entry["macd"] < last_entry["macd_signal"] and last_entry["macd_hist"] < 0:
         bear_score += 1.0 * weights["momentum"]
         buckets_bear.add("momentum")
         reasons.append("MACD bearish")
 
     # Trigger bucket
-    if breakout_15m == "bullish":
+    if breakout_entry == "bullish":
         bull_score += 1.0 * weights["trigger"]
         buckets_bull.add("trigger")
-        reasons.append("15M breakout up")
-    elif breakout_15m == "bearish":
+        reasons.append(f"{ENTRY_TIMEFRAME} breakout up")
+    elif breakout_entry == "bearish":
         bear_score += 1.0 * weights["trigger"]
         buckets_bear.add("trigger")
-        reasons.append("15M breakout down")
+        reasons.append(f"{ENTRY_TIMEFRAME} breakout down")
 
     if patterns["direction"] == "bullish":
         bull_score += 1.0 * weights["price_action"]
         buckets_bull.add("price_action")
-        reasons.append(f"5M pattern {patterns['labels']}")
+        reasons.append(f"{ENTRY_TIMEFRAME} pattern {patterns['labels']}")
     elif patterns["direction"] == "bearish":
         bear_score += 1.0 * weights["price_action"]
         buckets_bear.add("price_action")
-        reasons.append(f"5M pattern {patterns['labels']}")
+        reasons.append(f"{ENTRY_TIMEFRAME} pattern {patterns['labels']}")
 
     # Confluence bucket
     if sr == "support":
@@ -2122,7 +2138,7 @@ def analyze_market(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[Sig
         buckets_bear.add("confluence")
         reasons.append("Bearish order block")
 
-    if breakout_15m in {"bullish", "bearish"} and volume_confirmation(df_5m, breakout_15m):
+    if breakout_entry in {"bullish", "bearish"} and volume_confirmation(df_entry, breakout_entry):
         if bull_score > bear_score:
             bull_score += 1.0 * weights["volume"]
             buckets_bull.add("volume")
@@ -2132,13 +2148,13 @@ def analyze_market(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[Sig
             buckets_bear.add("volume")
             reasons.append("Volume spike confirms move")
 
-    if breakout_15m != "none" and adx_15m < ADX_MIN_TREND:
+    if breakout_entry != "none" and adx_entry < ADX_MIN_TREND:
         rejected.append("weak_trend_adx_filter")
 
-    if cooldown_filter(df_5m):
+    if cooldown_filter(df_entry):
         rejected.append("cooldown_after_strong_candle")
 
-    if regime == "chop" and breakout_15m != "none" and not consolidation_before_breakout(df_15m):
+    if regime == "chop" and breakout_entry != "none" and not consolidation_before_breakout(df_entry):
         rejected.append("breakout_without_consolidation")
 
     if news_risk_active(ts):
@@ -2161,7 +2177,10 @@ def analyze_market(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[Sig
 
     context = {
         "timestamp": ts,
-        "current_price": round(float(last_5m["close"]), 2),
+        "current_price": round(float(last_entry["close"]), 2),
+        "timeframe": ENTRY_TIMEFRAME,
+        "strategy_name": "Day/Swing trend system",
+        "rr": reward_risk_label(),
         "regime": regime,
         "volatility_state": vol_state,
         "bull_score": round(bull_score, 2),
@@ -2185,16 +2204,16 @@ def analyze_market(data: Dict[str, pd.DataFrame], guard: RiskGuard) -> Tuple[Sig
         )
         return signal, context
 
-    entry = round(float(last_5m["close"]), 2)
+    entry = round(float(last_entry["close"]), 2)
     sl, tp1, tp2, risk_pct, pos_size, trailing_dist = build_trade_levels(
         side=side,
-        df_5m=df_5m,
+        df_5m=df_entry,
         entry=entry,
-        current_atr=float(last_5m["atr"]),
+        current_atr=float(last_entry["atr"]),
         score=score,
         regime=regime,
         vol_state=vol_state,
-        adx_value=adx_15m,
+        adx_value=adx_entry,
         equity=guard.equity,
     )
 
@@ -2399,22 +2418,20 @@ def compute_backtest_metrics(trades: List[TradeResult], start_equity: float) -> 
 
 def run_backtest(symbol: str, limit: int = BACKTEST_LIMIT) -> None:
     print(f"Running backtest for {symbol} with {limit} candles...")
+    backtest_entry_timeframe = "5m" if STRATEGY_MODE == "smc_scalp" else ENTRY_TIMEFRAME
+    print(f"Backtest strategy/timeframe: {STRATEGY_MODE} / {backtest_entry_timeframe}")
 
-    df_5m = fetch_ohlcv(symbol, BACKTEST_TIMEFRAME, limit=limit)
-    data_all = {
-        "5m": df_5m,
-        "15m": resample_ohlcv(df_5m, "15min"),
-        "1h": resample_ohlcv(df_5m, "1h"),
-        "4h": resample_ohlcv(df_5m, "4h"),
-    }
+    data_all = fetch_all_timeframes(symbol, limit=limit)
+    df_5m = data_all["5m"]
+    df_entry_all = data_all[backtest_entry_timeframe]
 
     guard = RiskGuard()
     stats = StrategyStats()
     tracker = PaperTradeTracker(guard)
     trades: List[TradeResult] = []
 
-    for i in range(180, len(df_5m)):
-        ts = df_5m.iloc[i]["timestamp"]
+    for i in range(180, len(df_entry_all)):
+        ts = df_entry_all.iloc[i]["timestamp"]
 
         sliced = {}
         valid = True
@@ -2432,9 +2449,10 @@ def run_backtest(symbol: str, limit: int = BACKTEST_LIMIT) -> None:
         log_signal(signal, context)
 
         # Backtest entry on next candle open with slippage
-        if signal.action in {"BUY", "SELL"} and tracker.open_trade is None and i + 1 < len(df_5m):
-            next_open = float(df_5m.iloc[i + 1]["open"])
-            row = df_5m.iloc[i]
+        if signal.action in {"BUY", "SELL"} and tracker.open_trade is None and i + 1 < len(df_entry_all):
+            next_row = df_entry_all.iloc[i + 1]
+            next_open = float(next_row["open"])
+            row = df_entry_all.iloc[i]
             atr_pct_now = float(row.get("atr_pct", 0.8) or 0.8)
             vol_ma_now = float(row.get("vol_ma20", 0.0) or 0.0)
             regime_hint = "trend" if float(row.get("adx", 0.0) or 0.0) >= 25 else "chop"
@@ -2445,7 +2463,7 @@ def run_backtest(symbol: str, limit: int = BACKTEST_LIMIT) -> None:
             if STRATEGY_MODE == "smc_scalp":
                 sl, tp1, tp2, risk_pct, pos_size, trailing_dist = smc_scalp_levels(
                     side=signal.action,
-                    df_5m=sliced["5m"],
+                    df_5m=sliced[backtest_entry_timeframe],
                     entry=entry,
                     current_atr=float(row.get("atr", 0.0) or 0.0),
                     score=signal.score,
@@ -2454,7 +2472,7 @@ def run_backtest(symbol: str, limit: int = BACKTEST_LIMIT) -> None:
             else:
                 sl, tp1, tp2, risk_pct, pos_size, trailing_dist = build_trade_levels(
                     side=signal.action,
-                    df_5m=sliced["5m"],
+                    df_5m=sliced[backtest_entry_timeframe],
                     entry=entry,
                     current_atr=float(row.get("atr", 0.0) or 0.0),
                     score=signal.score,
@@ -2478,9 +2496,9 @@ def run_backtest(symbol: str, limit: int = BACKTEST_LIMIT) -> None:
                 reason=signal.reason,
                 rejected_reason=signal.rejected_reason,
             )
-            tracker.maybe_open(shifted_signal, df_5m.iloc[i + 1]["timestamp"], context.get("features", {}))
+            tracker.maybe_open(shifted_signal, next_row["timestamp"], context.get("features", {}))
 
-        closed = tracker.update(df_5m.iloc[: i + 1])
+        closed = tracker.update(df_5m[df_5m["timestamp"] <= ts])
         if closed:
             trades.append(closed)
             log_trade(closed, path=BACKTEST_LOG_PATH)
@@ -2499,11 +2517,14 @@ def run_backtest(symbol: str, limit: int = BACKTEST_LIMIT) -> None:
 def print_signal(signal: Signal, context: Dict[str, object]) -> None:
     print("\n" + "=" * 72)
     print(f"ACTION        : {signal.action}")
+    print(f"STRATEGY      : {context.get('strategy_name', STRATEGY_MODE)}")
+    print(f"TIMEFRAME     : {context.get('timeframe', ENTRY_TIMEFRAME)}")
     print(f"CONFIDENCE    : {signal.confidence} (score {signal.score})")
     print(f"CURRENT PRICE : {context.get('current_price')}")
     print(f"ENTRY         : {signal.entry}")
     print(f"STOP LOSS     : {signal.stop_loss}")
     print(f"TP1 / TP2     : {signal.tp1} / {signal.tp2}")
+    print(f"RISK REWARD   : {context.get('rr', reward_risk_label())}")
     print(f"RISK %        : {round(signal.risk_pct * 100, 2)}")
     print(f"POSITION SIZE : {round(signal.position_size, 6)}")
     print(f"TRAIL DIST    : {signal.trailing_distance}")
@@ -2649,6 +2670,9 @@ def main() -> None:
     print(f"Telegram: {'enabled' if TELEGRAM_ENABLED else 'disabled'}")
     print(f"Backtest mode: {RUN_BACKTEST}")
     print(f"Strategy mode: {STRATEGY_MODE}")
+    print(f"Entry timeframe: {ENTRY_TIMEFRAME}")
+    print(f"Reward ratio: {reward_risk_label()}")
+    print(f"Update interval: {POLL_SECONDS}s")
     print(f"Run type/id: {RUN_TYPE} / {RUN_ID}")
     print(f"MongoDB: {'configured' if mongo_store.configured else 'not configured'} db={MONGO_DB_NAME}")
     print(f"Realtime price source: {REALTIME_PRICE_SOURCE}")
@@ -2696,7 +2720,8 @@ def main() -> None:
                     f"Stats: {stats.summary()}"
                 )
 
-            signal_ts = pd.Timestamp(context.get("timestamp", data["5m"].iloc[-1]["timestamp"]))
+            signal_frame = "5m" if STRATEGY_MODE == "smc_scalp" else ENTRY_TIMEFRAME
+            signal_ts = pd.Timestamp(context.get("timestamp", data[signal_frame].iloc[-1]["timestamp"]))
             is_new_entry_candle = last_entry_timestamp is None or signal_ts > last_entry_timestamp
             if signal.action in {"BUY", "SELL"} and is_new_entry_candle:
                 tracker.maybe_open(signal, signal_ts, context.get("features", {}))

@@ -1,10 +1,14 @@
-# BTC/USDT Multi-Timeframe Trading Bot
+# BTC/USDT Day/Swing Trading Signal Bot
 
-Python bot with multi-timeframe signal scoring, adaptive risk controls, paper-trade tracking, and historical backtesting.
+Python bot with day-trading and swing-trading signal scoring, adaptive risk controls, paper-trade tracking, MongoDB logging, and historical backtesting.
 
 ## What Improved
 
 - Better signal precision:
+  - Default mode is now `STRATEGY_MODE=day_swing`, not 5-minute scalping
+  - Default entry timeframe is `1h`
+  - Use `ENTRY_TIMEFRAME=30m` for faster day-trading signals
+  - Targets are now `TP1 = 3R` and `TP2 = 4R`
   - EMA + RSI + MACD + breakout + multi-candle pattern checks (engulfing, pin bar, inside bar)
   - Volume spike confirmation
   - Support/resistance confluence
@@ -48,19 +52,46 @@ pip install -r requirements.txt
 python main.py
 ```
 
+Default day/swing mode checks for a new signal every 1 hour:
+
+```powershell
+$env:STRATEGY_MODE = "day_swing"
+$env:ENTRY_TIMEFRAME = "1h"
+$env:POLL_SECONDS = "3600"
+$env:RR_TP1 = "3.0"
+$env:RR_TP2 = "4.0"
+python main.py
+```
+
+Faster day-trading mode checks every 30 minutes:
+
+```powershell
+$env:STRATEGY_MODE = "day_swing"
+$env:ENTRY_TIMEFRAME = "30m"
+$env:POLL_SECONDS = "1800"
+$env:RR_TP1 = "3.0"
+$env:RR_TP2 = "4.0"
+python main.py
+```
+
 ## Run Backtest
 
 PowerShell:
 
 ```powershell
 $env:RUN_BACKTEST = "1"
+$env:STRATEGY_MODE = "day_swing"
+$env:ENTRY_TIMEFRAME = "1h"
 python main.py
 ```
 
-Optional timeframe env:
+Backtest 30-minute day trading:
 
 ```powershell
-$env:BACKTEST_TIMEFRAME = "5m"
+$env:RUN_BACKTEST = "1"
+$env:STRATEGY_MODE = "day_swing"
+$env:ENTRY_TIMEFRAME = "30m"
+python main.py
 ```
 
 ## Optional High-Impact News Filter
@@ -93,7 +124,7 @@ $env:MONGO_URI = "mongodb+srv://USER:PASSWORD@cluster.mongodb.net/?retryWrites=t
 $env:MONGO_DB_NAME = "trading_bot"
 ```
 
-When `MONGO_URI` is present, the bot stores full SMC signal features in `signals` and closed trade outcomes in `trades`.
+When `MONGO_URI` is present, the bot stores signal context in `signals` and closed trade outcomes in `trades`.
 MongoDB connects lazily on the first write, so tests/imports do not need a network connection.
 
 Each MongoDB document includes:
@@ -107,7 +138,7 @@ Pipeline:
 
 ```text
 Market Data
-  -> SMC Strategy Engine
+  -> Day/Swing Strategy Engine
   -> Feature Builder
   -> Optional ML win-probability / expected-R filter
   -> Paper Trade / Backtest
@@ -155,7 +186,7 @@ Default combined stream:
 wss://fstream.binance.com/stream?streams=btcusdt@trade/btcusdt@kline_1m/btcusdt@kline_5m/btcusdt@kline_15m/btcusdt@kline_1h/btcusdt@bookTicker/btcusdt@depth
 ```
 
-The WebSocket trade price is used for live display/storage. Kline snapshots are stored under `live_market.klines` with `open`, `high`, `low`, `close`, `volume`, and `is_closed`. Best bid/ask is stored from `bookTicker` under `live_market.order_book`; raw depth changes are stored under `live_market.depth_update`. Strategy entries still require completed 5M candles.
+The WebSocket trade price is used for live display/storage. Kline snapshots are stored under `live_market.klines` with `open`, `high`, `low`, `close`, `volume`, and `is_closed`. Best bid/ask is stored from `bookTicker` under `live_market.order_book`; raw depth changes are stored under `live_market.depth_update`. Strategy entries now use completed `ENTRY_TIMEFRAME` candles.
 
 ## Notes
 
