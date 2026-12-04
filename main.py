@@ -141,9 +141,9 @@ RUN_ID = os.getenv("RUN_ID", f"{RUN_TYPE}-{pd.Timestamp.now(tz='UTC').strftime('
 PROXY = os.getenv("PROXY") or None
 
 # Telegram
-TELEGRAM_TOKEN = "your-bot-token-here"
-TELEGRAM_CHAT_ID = "your-chat-id-here"
-TELEGRAM_ENABLED = False
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "your-bot-token-here")
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "your-chat-id-here")
+TELEGRAM_ENABLED = os.getenv("TELEGRAM_ENABLED", "0") == "1"
 
 
 # ============================================================
